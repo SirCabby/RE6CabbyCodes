@@ -4,6 +4,52 @@
 
 Each report of the user's: its cause, its fix, the log lines to look for.
 
+### 2026-12-03 - a crash at the start with ReShade (its CreateDevice found no original in the mod's copy)
+
+The user: "there are reports of a crash, possibly due to using the same mod file that reshade uses. See similar fix
+for RE5 mod" - with two players' logs (1.0.0, `G:\SteamLibrary\...`, Windows: the Steam overlay in them).
+- **Not the file.** Both logs say `loaded (steam_api.dll proxy)`, with a d3d9.dll beside it (`it led to
+  d3d9.dll+0xF2CC0`). RE5's fix of 2026-12-02 (from d3d9.dll to wmvcore.dll) is what RE6 did on 2026-11-05.
+- **The crash.** Both logs end at the game's first CreateDevice:
+  - `IDirect3D9 ... adopted - ... (the class's at gameoverlayrenderer.dll+0x11088C, its CreateDevice d3d9.dll+0xF26B0)`;
+  - then `CRASH: ACCESS_VIOLATION ... executing address 00000000`;
+  - its stack: `d3d9.dll+0xF27FB`, `steam_api.dll+0x112D11` (the mod's hk_create_device), `d3d9.dll+0xF26B0`.
+- **Found.** That d3d9.dll is ReShade 6.8.0, the current release: its ReShade32.dll has Direct3DCreate9 at +0xF2CC0.
+  - At +0xF26B0 is ReShade's IDirect3D9::CreateDevice hook. It finds its original by the address of slot 16 in the
+    vtable the object has at that moment (`mov edx,[ebx]; add edx,0x40; call hooks::call`).
+  - It calls that at +0xF27F8 (`call [ebp-0xC]`), with its own copy of the present parameters - eax 0x1AD140 in the
+    log.
+  - ReShade's vtable hooks keep the slot's address (`hook.target = &vtable[16]`, its source/hook_manager.cpp).
+  - On Windows the mod gives the game's IDirect3D9 a vtable of its own (adopt.cpp, for the Steam overlay and
+    compatibility shims). From that copy ReShade found nothing ("Unable to resolve hook") and called address 0.
+  - Under Wine the mod writes into the class's vtable, so the slot's address stays the same: the user's own runs never
+    met it.
+- **Fixed** (`src/adopt.h` AsGiven; `docs/engine.md` "Windows"):
+  - The mod's CreateDevice calls on with the IDirect3D9 back on the vtable it came with, and its copy goes back after.
+    If something else moved the object in the meantime, it is left there, and the log says so.
+  - The device and the swap chains stay on their copies. ReShade wraps those two in objects of its own, whose functions
+    read no vtable; the Steam overlay's GetSwapChain needs the copies.
+  - The log now names the d3d9.dll the game's import leads to: its path, and ReShade by its ReShadeVersion export. It
+    also says where the first CreateDevice goes.
+- **Checks:**
+  - test_boot's stand-in d3d9.dll does to the IDirect3D9 what ReShade 6.8.0's does, over a made-up Direct3D 9. The test
+    runs twice, the Wine way and the Windows way (`RE6CC_ADOPT=1`): 31 + 31 checks (18 before).
+  - The build before the fix fails 9 of them the Windows way: CreateDevice and all after it.
+  - With the stand-in built to call 0 as ReShade does (`-DFAKE_D3D9_CALL_NULL`), the build before the fix crashes as
+    the players' games did: `executing address 00000000`, the stack the stand-in's hook, the mod's hook, the hook's
+    own address. The fixed build passes there too.
+  - New: `tests/test_adopt.cpp`, 19 checks. Removing the lent entry's two lines from adopt.cpp fails 3 of them.
+  - discover 603, panel 169, memlog 32, crash 26.
+- **Installed** 16:02 (cmp OK). Not seen on Windows yet. A Windows player's next log with ReShade should have:
+  - `dx9: BH6.exe's Direct3DCreate9 import hooked (... it led to d3d9.dll+0xF2CC0 - ...\Resident Evil 6\d3d9.dll:
+    ReShade 6.8.0, in the game's folder in front of the system's)`;
+  - `dx9: the game's CreateDevice (thread ...) goes on to d3d9.dll+0xF26B0, the IDirect3D9 back on the vtable it came
+    with (gameoverlayrenderer.dll+0x11088C) for the call ...`;
+  - then `dx9: device ... adopted` and `overlay ready`.
+- **The siblings.** RE5, RE4OG and RE3-1999 adopt the IDirect3D9 the same way: their hk_create_device is this one.
+  With ReShade's d3d9.dll on Windows they would crash the same way. RE5's mod, since 2026-12-02, passes its
+  Direct3DCreate9 on to a d3d9.dll in the game's folder. Told the user; those mods are not changed.
+
 ### 2026-11-16 - the play time and the extras windows; no Mercenaries window on another build
 
 The user: "Add imgui windows for the records -> profile screen where the play time is to allow for changing
@@ -1016,7 +1062,10 @@ What to look for in the first play (RE6CabbyCodes.log beside the game):
   vtables`, `Infinite ammo: ... at 3 call(s)`, `the skill screen's purchases found`, `dispatch: sBioMain's frame ...
   hooked`, then `main-thread tick running` and `dx9: device ... created`, `overlay ready`.
 - Steam starts the game as before (its Steam features - achievements, the overlay - work through the original).
-- With ReShade installed (its d3d9.dll in the folder): both draw.
+- With ReShade installed (its d3d9.dll in the folder): both draw. On Windows, ReShade 6.8.0 crashed the game at the
+  start until the fix of 2026-12-03 ("a crash at the start with ReShade" above, which lists the log's lines to look
+  for). The panel is drawn into the frame before ReShade's Present, so ReShade's effects are applied over the panel
+  too.
 - The panel at the pause in a campaign chapter (the game's Pause key - not Esc; `screen: pause` in the log), gone on
   resuming; F7 hides it there, and opens it over the game in play. Seen 2026-11-05. Do the number boxes take what is
   typed there (and the game not react to those keys)?

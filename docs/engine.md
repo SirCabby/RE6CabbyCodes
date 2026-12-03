@@ -188,6 +188,23 @@ name or signature at run time.
   overlay hooks what the classes' vtables point to). The game's window is the one whose class's window procedure is
   BH6.exe's own code (0xF35F70, registered with RegisterClassExW): RE5's check by class name had RE4's name in it and
   matched nothing.
+- The IDirect3D9 gets a vtable of its own too, with CreateDevice in it (a compatibility shim can rewrite the class's).
+  **Its CreateDevice calls on with the object back on the vtable it came with** (`adopt::AsGiven`), and the copy goes
+  back after. The reason is ReShade (2026-12-03, two players' crashes at the start with ReShade 6.8.0 as d3d9.dll):
+  - its vtable hooks keep the address of the slot they wrote (`hook.target = &vtable[16]`);
+  - its IDirect3D9::CreateDevice finds its original again by `vtable_from_instance(pD3D) + 16`, the object's vtable at
+    that moment;
+  - from the mod's copy it found nothing and called address 0.
+
+  In the player's log that vtable was the Steam overlay's (gameoverlayrenderer.dll+0x11088C), with ReShade's hook in
+  its slot 16. The device and swap chains stay on their copies all the time, as the Steam overlay's GetSwapChain needs:
+  ReShade hands the game wrappers of its own for those, whose functions read no vtable (its resources' Lock/Unlock
+  hooks do, but the mod adopts no resource). Under Wine nothing is adopted, and the hooks written into the classes'
+  vtables keep each slot's address, so nothing needs putting back there.
+- The log names the d3d9.dll the game's Direct3DCreate9 import leads to: `it led to d3d9.dll+0x... - <its path>`,
+  with `ReShade <version>` when the DLL exports ReShadeVersion, and `in the game's folder in front of the system's`
+  for one beside BH6.exe. It also names where the first CreateDevice goes on to (`dx9: the game's CreateDevice ...
+  goes on to ...`).
 - The window procedure is subclassed through the W entry point (CallWindowProcW converts for an ANSI one).
 - Files beside the DLL are written whole and moved over (`files.h`: a virus scanner's lock is retried).
 - BH6.exe has no ASLR (relocations stripped); the mod is relocatable and finds everything at run time.

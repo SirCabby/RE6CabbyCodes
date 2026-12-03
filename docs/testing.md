@@ -393,24 +393,62 @@ writes a picture of each step. ImGui is built with its own asserts (not the mod'
   Siege, the tab following; No Mercy's tab clicked, its High Score (most 99,999,999) asked at 50,000,000; F7 hides it
   and shows it again; the Records screen closed: nothing drawn.
 
-## tests/test_boot.cpp - the DLL as the game loads it (18 checks, 2026-11-06)
+## tests/test_boot.cpp - the DLL as the game loads it (31 + 31 checks, 2026-12-03)
 
 A stand-in exe importing what BH6.exe imports (steam_api's SteamAPI_IsSteamRunning, d3d9's Direct3DCreate9, kernel32's
-SetUnhandledExceptionFilter and ExitProcess, user32's GetAsyncKeyState, dinput8's DirectInput8Create), run beside a
-copy of build/steam_api.dll, the game's own steam_api.dll as steam_api_orig.dll, and `tests/fake_d3d9.cpp` as d3d9.dll
-(another tool's, standing in for ReShade: it marks that it was called and passes on to the system's), with
-`WINEDLLOVERRIDES=d3d9=n,b`:
+SetUnhandledExceptionFilter and ExitProcess, user32's GetAsyncKeyState, dinput8's DirectInput8Create) runs beside:
+- a copy of build/steam_api.dll;
+- the game's own steam_api.dll as steam_api_orig.dll;
+- `tests/fake_d3d9.cpp` as d3d9.dll - another tool's, standing in for ReShade's.
+
+The stand-in d3d9.dll does to the IDirect3D9 it hands out what ReShade 6.8.0's does: CreateDevice hooked in the
+object's vtable, the hook keeping the slot's address and finding its original again by the address of slot 16 in the
+object's vtable at the time of the call. Under it is a made-up Direct3D 9 (no display needed): a device and its
+implicit swap chain, whose Presents count. It is run with `WINEDLLOVERRIDES=d3d9=n,b`, twice: the Wine way (the
+classes' vtables hooked) and with `RE6CC_ADOPT=1`, the Windows way (the objects adopted).
 - the five import slots point into the mod before the program's own code runs (DllMain);
 - the mod's SteamAPI_IsSteamRunning is a jump into the original's, and answers;
 - GetAsyncKeyState answers through the guard; the program's own exception filter is chained under the mod's, which
   stays on top (kernel32's asked straight);
-- Direct3DCreate9 goes through the mod to the other tool's d3d9.dll (and on to the system's);
+- Direct3DCreate9 goes through the mod to the other tool's d3d9.dll;
+- CreateDevice, for a window of the program's own class (the mod's check of the game's window), goes through the
+  mod's hook and then the stand-in's, which finds its original. That is the players' crash of 2026-12-03: the
+  adopted object's copy had made ReShade find nothing and call address 0. Afterwards the IDirect3D9's CreateDevice is
+  the mod's again:
+  - on the mod's copy (Windows);
+  - in the class's vtable, hooked (Wine).
+- a second CreateDevice goes the same way;
+- the device's Present and its implicit swap chain's (through GetSwapChain(0)) go through the mod's hooks to their own;
 - the C runtime's abort handler (SIGABRT: the program and the mod share ucrtbase) is the mod's, and a raised SIGABRT
   leaves `the game ends: abort() in the mod's C runtime ...` in the log, with the stack;
-- the log: loaded as the steam_api.dll proxy, forwarding 55 Steam API functions to the game's own DLL (recognised as
-  it), the slots re-pointed, Direct3DCreate9 hooked leading to d3d9.dll, the program not the game (no discovery), no
-  D3D object without a display (logged);
+- the log:
+  - loaded as the steam_api.dll proxy, forwarding 55 Steam API functions to the game's own DLL (recognised as it);
+  - the slots re-pointed;
+  - Direct3DCreate9 hooked, leading to the d3d9.dll beside it, named by its path and ReShade's version (the stand-in
+    exports ReShadeVersion);
+  - the program not the game (no discovery);
+  - the path taken: adopted - CreateDevice gone on to the other tool's hook with the IDirect3D9 back on its own
+    vtable - or the classes hooked;
+  - the device's and the swap chain's first Presents;
+  - no CRASH line;
 - the ini written with every switch, and the memory log and the frame log off (`MemoryLog = 0`, `FrameLog = 0`).
+
+Against the build before 2026-12-03's fix, the Windows way fails 9 checks: CreateDevice, the hook finding its
+original, everything after, and the new log lines. Built with `-DFAKE_D3D9_CALL_NULL`, the stand-in calls 0 as ReShade
+does. That build then crashes as the players' games did: `CRASH: ACCESS_VIOLATION ... executing address 00000000`,
+with the stack the stand-in's hook, the mod's hook, and the hook's own address. The fixed build passes there too.
+
+## tests/test_adopt.cpp - adopt.cpp's AsGiven (19 checks, 2026-12-03)
+
+`src/adopt.cpp` built in, with the Windows path on (`RE6CC_ADOPT`), over made-up objects with vtables of 4 slots:
+- an adopted object in an AsGiven is on the vtable it came with, and on its copy after;
+- an object that is not adopted, or that another tool moved off its copy before, is left as it is;
+- an object another tool moves in the call is left on that tool's vtable after it (logged), and adopted afresh by
+  the next take;
+- with AsGivens nested, the inner leaves the object and the outer puts the copy back;
+- take() in an AsGiven: the object is the mod's already, with no second copy;
+- the table full (64 objects): a new object takes a freed entry, not the one lent for a call, and the lent object
+  keeps its copy and its entry. Without the lent entry's two lines in adopt.cpp, 3 checks fail.
 
 ## tests/test_memlog.cpp - the memory log and the frame log (32 checks, 2026-11-13)
 
