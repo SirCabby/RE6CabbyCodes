@@ -11,6 +11,7 @@
 #include "image.h"
 #include "log.h"
 #include "mem.h"
+#include "merc.h"
 #include "mt.h"
 #include "records_text.h"
 #include "sigs.h"
@@ -95,6 +96,11 @@ struct Lay {
   const mt::Class* record = nullptr;
   uint32_t page = 0, view = 0, medal_cat = 0, medal_mask = 0, grid = 0, percent = 0;
   int profiles_page = -1, medals_page = -1, grid_view = -1;
+  // PROFILES' draw (its views' tail jumps: RE6CC_RECORD_PROFILES) and how many views; the EXTRAS page and its draw.
+  uintptr_t profiles_draw = 0;
+  int nviews = 0;
+  int extras_page = -1;
+  uintptr_t extras_draw = 0;
   uint32_t not_cleared = 0, rank_most = 0;
   // The screens' step (a byte, uIdCBase's) and their closing one; the Dog Tag screen's list steps, its rows (a
   // row's state its first dword) for the emblems and the titles.
@@ -169,7 +175,19 @@ constexpr uint8_t kStepClosing = 0x5A;  // checked in both screens' frames (disc
 
 // --- requests --------------------------------------------------------------------------------------------------
 struct Request {
-  enum Kind : uint8_t { kChapter, kMedal, kEmblem, kTitle, kSkill, kWeaponRow, kCarry, kEnemy, kMerc } kind = kChapter;
+  enum Kind : uint8_t {
+    kChapter,
+    kMedal,
+    kEmblem,
+    kTitle,
+    kSkill,
+    kWeaponRow,
+    kCarry,
+    kEnemy,
+    kMerc,
+    kPlayTime,
+    kExtra
+  } kind = kChapter;
   ChapterSet chapter;
   MedalSet medal;
   uint8_t emblem = 0, enemy = 0;
@@ -178,6 +196,8 @@ struct Request {
   WeaponSet weapon;
   CarrySet carry;
   MercSet merc;
+  uint32_t seconds = 0;
+  ExtraSet extra;
 };
 std::vector<Request> g_requests;
 char g_note[200] = "";
@@ -250,6 +270,13 @@ bool discover_record_screen() {
     return false;
   L.profiles_page = 0;
   L.view = u32at(profiles + 10);
+  L.profiles_draw = profiles;
+  L.nviews = static_cast<int>(u8at(profiles + 16)) + 1;
+  // The EXTRAS page: page 4's case (+72, its call rel +75), the last the jump table holds.
+  if (u32at(table + 16) == pages + 72 && pattern_at(pages + 72, "8B CE E8")) {
+    L.extras_page = 4;
+    L.extras_draw = rel(pages + 75);
+  }
   const uintptr_t views = u32at(profiles + 22);
   // The view whose draw reads the grid: its first cell's number and its read agree with the constructor's grid.
   for (int v = 0; v <= static_cast<int>(u8at(profiles + 16)); ++v) {
@@ -1043,15 +1070,24 @@ struct MercLay {
   uintptr_t pages[2] = {};
   int npages[2] = {};
   uint32_t page_size = 0, p_counts = 0, p_masks = 0, p_ids = 0, p_ids_page = 0;
+  // The character select's characters, each its costumes' bits in the order it lists them: No Mercy's character
+  // table's (a record a bit: its character the record's third byte, its costume the fourth) - what the select's own
+  // tables say too (checked against them when its start is understood).
+  int families = 0;
+  uint8_t fam_n[kMercFamilies] = {};
+  int8_t fam_bit[kMercFamilies][kMercCostumes] = {};
   // The character select: its copy of the characters available (64 bits, the constructor's); its rows (the
   // characters shown, a dword each), cursor and how many; each character's costume cursor, how many of its
-  // costumes are offered and their list (a costume's place among its character's); the costumes' bits (a signed
-  // byte each, `fam_stride` a character) and how many (a byte a character), the characters.
+  // costumes are offered and their list (a costume's place among its character's); its own tables of the costumes'
+  // bits (a signed byte each, `fam_stride` a character) and how many (a byte a character). Read out of its start
+  // (cs_known); not understood, the window still works, the screen showing a change the next time it opens.
   const mt::Class* char_screen = nullptr;
+  bool cs_known = false;
+  uintptr_t cs_fill = 0;  // its start's fill (kSigMercCharFill)
   uint32_t cs_mask = 0, cs_rows = 0, cs_cursor = 0, cs_nrows = 0, cs_ccursor = 0, cs_counts = 0, cs_lists = 0,
            cs_list_size = 0;
   uintptr_t fam_bits = 0, fam_counts = 0;
-  int families = 0, fam_most = 0, fam_stride = 0;
+  int fam_most = 0, fam_stride = 0;
   // The Collection file each costume gives (by its bit; -1 none): Costume 1's at a match's end, Costumes 2 and 3's
   // with the online event that gave them.
   int8_t file[64];
@@ -1142,17 +1178,89 @@ bool costume_award(uintptr_t t, int* bit, int* file, uintptr_t* set) {
          *file < static_cast<int>(L.nfiles);
 }
 
+// The character select's start (its vtable slot 5), its fill of its lists from its copy of the characters available:
+// kSigMercCharFill, then its loop over the characters (RE6CC_MERC_CHAR_LOOP) and over a character's costumes
+// (RE6CC_MERC_CHAR_COSTUMES) - each where the piece before ends, or past the alignment padding a build puts before a
+// loop (at most 15 bytes) - tied by the loops' own jumps. The select's tables must hold the characters' costumes as
+// No Mercy's character table does (M.fam_bit). False: its lists are not filled again at a change. Read from its first
+// piece (`a`: kSigMercCharFill's match).
+bool read_char_fill(uintptr_t a) {
+  constexpr uint32_t kFill = 131, kLoop = 28, kCostumes = 171, kPadding = 16;
+  const uintptr_t b = mem::find_pattern({a + kFill, a + kFill + kPadding + kLoop}, RE6CC_MERC_CHAR_LOOP);
+  const uintptr_t c = b ? mem::find_pattern({b + kLoop, b + kLoop + kPadding + kCostumes}, RE6CC_MERC_CHAR_COSTUMES) : 0;
+  if (!b || !c) {
+    logf("records: the character select's start: its loops not found after its fill (exe+0x%X)",
+         static_cast<unsigned>(a - image::base()));
+    return false;
+  }
+  // The fill's `jmp` into the loop (4 bytes in), the loop's `jbe` past a character with no costumes, the costumes'
+  // `jl` back to their start and the characters' `jb` back to the loop.
+  const uintptr_t into = a + kFill + static_cast<int8_t>(u8at(a + 130)), skip = b + 22 + static_cast<int8_t>(u8at(b + 21)),
+                  inner = c + 99 + static_cast<int8_t>(u8at(c + 98)), outer = rel(c + 155);
+  M.cs_rows = u32at(a + 6);
+  M.cs_cursor = u32at(a + 18);
+  M.cs_nrows = u32at(a + 24);
+  M.cs_ccursor = u32at(a + 37);
+  M.cs_counts = u32at(a + 52);
+  M.cs_lists = u32at(a + 70);
+  M.fam_bits = u32at(a + 113);
+  M.fam_counts = u32at(b + 16);
+  M.cs_mask = u32at(c + 28);
+  M.fam_most = static_cast<int>(u8at(c + 80));
+  M.fam_stride = static_cast<int>(u8at(c + 137));
+  const int families = static_cast<int>(u8at(c + 152));
+  const uint32_t csize = M.char_screen->size;
+  M.cs_list_size = families ? u32at(a + 64) / static_cast<uint32_t>(families) : 0;
+  const bool ok = into == b + 4 && skip == c + 105 && inner == c && outer == b && families == M.families &&
+                  M.fam_most == kMercCostumes && M.fam_stride == kMercCostumes && u8at(a + 3) == 4u * families &&
+                  u8at(a + 34) == 4u * families && u8at(a + 49) == 4u * families &&
+                  u32at(a + 64) == M.cs_list_size * families && M.cs_list_size == 4u * M.fam_most &&
+                  u32at(a + 84) == static_cast<uint32_t>(-static_cast<int32_t>(M.cs_ccursor)) &&
+                  u32at(c + 34) == M.cs_mask + 4 && u32at(c + 51) == M.cs_lists && u32at(c + 71) == M.cs_cursor &&
+                  u32at(c + 90) == M.fam_counts && u8at(c + 111) == M.cs_counts - M.cs_ccursor &&
+                  u32at(c + 167) == M.cs_nrows && M.cs_rows + 4u * families <= csize &&
+                  M.cs_ccursor + 4u * families <= csize && M.cs_counts + 4u * families <= csize &&
+                  M.cs_lists + M.cs_list_size * families <= csize && M.cs_mask + 8 <= csize &&
+                  M.cs_cursor + 4 <= csize && M.cs_nrows + 4 <= csize && image::whole().contains(M.fam_bits) &&
+                  image::whole().contains(M.fam_counts);
+  if (!ok) {
+    logf("records: the character select's start is not as known (its fields disagree: %d characters, the "
+         "character table's %d)",
+         families, M.families);
+    return false;
+  }
+  // Its own tables hold each character's costumes as the character table does.
+  for (int f = 0; f < families; ++f) {
+    if (mem::read<uint8_t>(M.fam_counts + f) != M.fam_n[f]) return false;
+    for (int k = 0; k < M.fam_n[f]; ++k)
+      if (static_cast<int8_t>(mem::read<uint8_t>(M.fam_bits + M.fam_stride * f + k)) != M.fam_bit[f][k]) {
+        logf("records: the character select's tables disagree with the character table (character %d)", f);
+        return false;
+      }
+  }
+  M.cs_fill = a;
+  return true;
+}
+
+bool discover_char_fill() {
+  const uintptr_t start = vslot(M.char_screen, 5), a = game::sig_one("kSigMercCharFill");
+  if (!a || a < start || a > start + 0x100) {
+    logf("records: the character select's start is not as known (its fill %s)", a ? "elsewhere" : "not found");
+    return false;
+  }
+  return read_char_fill(a);
+}
+
 bool discover_merc() {
   std::memset(M.file, -1, sizeof(M.file));
   const uintptr_t sg = game::sig_one("kSigMercStageGetter"), cg = game::sig_one("kSigMercCharGetter"),
                   st = game::sig_one("kSigMercStageTable"), sf = game::sig_one("kSigMercStageFrame"),
                   sp = game::sig_one("kSigMercStagePanel"), spn = game::sig_one("kSigMercStagePanelNoMercy"),
-                  cf = game::sig_one("kSigMercCharFill"), ev = game::sig_one("kSigMercCostumeEvents"),
-                  aw = game::sig_one("kSigMercCostumeAwards");
+                  ev = game::sig_one("kSigMercCostumeEvents"), aw = game::sig_one("kSigMercCostumeAwards");
   M.stage_screen = mt::find("uIdStartUp31");
   M.char_screen = mt::find("uIdStartUp32");
   const uint32_t mode = game::layout().mode;
-  if (!sg || !cg || !st || !sf || !sp || !spn || !cf || !ev || !aw || !M.stage_screen || !M.char_screen || !mode ||
+  if (!sg || !cg || !st || !sf || !sp || !spn || !ev || !aw || !M.stage_screen || !M.char_screen || !mode ||
       !L.file_set || !frame_closes(M.stage_screen) || !frame_closes(M.char_screen))
     return false;
   const uint32_t base = L.profile_base;
@@ -1226,41 +1334,35 @@ bool discover_merc() {
     const uint32_t n = image::whole().contains(M.char_count[m]) ? mem::read<uint32_t>(M.char_count[m]) : 0;
     if (!n || n > 64 || !image::whole().contains(M.char_ids[m] - 1)) return false;
   }
-  // The character select: its start's fill of its lists, from its copy of the characters available.
-  const uintptr_t cstart = vslot(M.char_screen, 5);
-  M.cs_rows = u32at(cf + 22);
-  M.cs_cursor = u32at(cf + 34);
-  M.cs_nrows = u32at(cf + 40);
-  M.cs_ccursor = u32at(cf + 53);
-  M.cs_counts = u32at(cf + 68);
-  M.cs_lists = u32at(cf + 86);
-  M.fam_bits = u32at(cf + 129);
-  M.fam_counts = u32at(cf + 170);
-  M.cs_mask = u32at(cf + 214);
-  M.fam_most = static_cast<int>(u8at(cf + 266));
-  M.fam_stride = static_cast<int>(u8at(cf + 323));
-  M.families = static_cast<int>(u8at(cf + 338));
-  const uint32_t csize = M.char_screen->size;
-  M.cs_list_size = M.families ? u32at(cf + 80) / static_cast<uint32_t>(M.families) : 0;
-  if (cf < cstart || cf > cstart + 0x80 || M.families < 1 || M.families > kMercFamilies ||
-      M.fam_most != kMercCostumes || M.fam_stride != kMercCostumes || u8at(cf + 19) != 4u * M.families ||
-      u32at(cf + 80) != M.cs_list_size * M.families || M.cs_list_size != 4u * M.fam_most ||
-      u32at(cf + 100) != static_cast<uint32_t>(-static_cast<int32_t>(M.cs_ccursor)) || u32at(cf + 220) != M.cs_mask + 4 ||
-      u32at(cf + 237) != M.cs_lists || u32at(cf + 257) != M.cs_cursor || u32at(cf + 276) != M.fam_counts ||
-      u8at(cf + 297) != M.cs_counts - M.cs_ccursor || u32at(cf + 353) != M.cs_nrows ||
-      M.cs_rows + 4u * M.families > csize || M.cs_ccursor + 4u * M.families > csize ||
-      M.cs_counts + 4u * M.families > csize || M.cs_lists + M.cs_list_size * M.families > csize ||
-      M.cs_mask + 8 > csize || !image::whole().contains(M.fam_bits) || !image::whole().contains(M.fam_counts))
-    return false;
+  // The character select's characters and their costumes: No Mercy's character table (every bit's record - the
+  // Mercenaries' is its first records), each record its character (+2: the select's order) and costume (+3).
+  const uint32_t nrec = mem::read<uint32_t>(M.char_count[1]);
+  M.families = 0;
+  std::memset(M.fam_n, 0, sizeof(M.fam_n));
+  std::memset(M.fam_bit, -1, sizeof(M.fam_bit));
+  for (uint32_t bit = 0; bit < nrec && bit < 64; ++bit) {
+    const uintptr_t r = M.char_ids[1] - 4 + M.char_rec * bit;
+    const uint32_t f = u8at(r + 2), k = u8at(r + 3);
+    bool again = false;
+    for (int j = 0; f < static_cast<uint32_t>(kMercFamilies) && j < M.fam_n[f]; ++j)
+      again = again || u8at(M.char_ids[1] - 1 + M.char_rec * static_cast<uint32_t>(M.fam_bit[f][j])) == k;
+    if (f >= static_cast<uint32_t>(kMercFamilies) || M.fam_n[f] >= kMercCostumes || k >= kMercCostumes || again) {
+      logf("records: the character table is not as known (record %u: character %u, costume %u)", bit, f, k);
+      return false;
+    }
+    M.fam_bit[f][M.fam_n[f]++] = static_cast<int8_t>(bit);
+    M.families = std::max(M.families, static_cast<int>(f) + 1);
+  }
+  for (int f = 0; f < M.families; ++f)
+    if (!M.fam_n[f]) return false;
   // What the profile can hold: every character's costumes but the ones always there and No Mercy's extras.
   M.char_settable = 0;
   for (int f = 0; f < M.families; ++f)
-    for (int k = 0; k < static_cast<int>(mem::read<uint8_t>(M.fam_counts + f)) && k < M.fam_stride; ++k) {
-      const int bit = static_cast<int8_t>(mem::read<uint8_t>(M.fam_bits + M.fam_stride * f + k));
-      if (bit >= 0 && bit < 64) M.char_settable |= 1ull << bit;
-    }
+    for (int k = 0; k < M.fam_n[f]; ++k) M.char_settable |= 1ull << M.fam_bit[f][k];
   M.char_settable &= ~(M.char_always | M.char_extras);
   if (!M.char_settable) return false;
+  // The character select's start, which fills its lists: understood, a change fills them again as it does.
+  M.cs_known = discover_char_fill();
   // The Collection files: Costume 1's (each match-end award's), Costumes 2 and 3's (the online event's table).
   uintptr_t set_all = 0;
   int awards = 0;
@@ -1286,17 +1388,307 @@ bool discover_merc() {
   for (int b = 0; b < 64; ++b) nsettable += (M.char_settable >> b) & 1;
   logf("records: the Mercenaries' unlocks: the stages cSystemInfo +0x%X (always open 0x%X, the profile's 0x%X; %d rows "
        "a mode from bit %d and %d), the stage table exe+0x%X; the characters +0x%X (64 bits: always 0x%llX, No Mercy's "
-       "extras 0x%llX by sGameMan +0x%X bit %u; %d the profile's); the stage select's panel (counts +0x%X, masks +0x%X, "
-       "ids +0x%X; %d and %d pages), the character select (its copy +0x%X; rows +0x%X, cursor +0x%X, how many +0x%X; "
-       "costume cursors +0x%X, counts +0x%X, lists +0x%X; %d characters, the tables exe+0x%X and exe+0x%X); "
-       "Collection files with %d Costume 1s and %d online events' costumes",
+       "extras 0x%llX by sGameMan +0x%X bit %u; %d the profile's; %d characters by the character table exe+0x%X); "
+       "the stage select's panel (counts +0x%X, masks +0x%X, ids +0x%X; %d and %d pages); Collection files with %d "
+       "Costume 1s and %d online events' costumes",
        M.stages, M.stage_always, M.stage_copied, M.rows, M.first[0], M.first[1],
        static_cast<unsigned>(M.stage_table - image::base()), M.chars,
        static_cast<unsigned long long>(M.char_always), static_cast<unsigned long long>(M.char_extras), M.extras_flag,
-       M.extras_bit, nsettable, M.p_counts, M.p_masks, M.p_ids, M.npages[0], M.npages[1], M.cs_mask, M.cs_rows,
-       M.cs_cursor, M.cs_nrows, M.cs_ccursor, M.cs_counts, M.cs_lists, M.families,
-       static_cast<unsigned>(M.fam_bits - image::base()), static_cast<unsigned>(M.fam_counts - image::base()), awards,
-       events);
+       M.extras_bit, nsettable, M.families, static_cast<unsigned>(M.char_ids[1] - 4 - image::base()), M.p_counts,
+       M.p_masks, M.p_ids, M.npages[0], M.npages[1], awards, events);
+  if (M.cs_known)
+    logf("records: the character select's lists (its start's fill exe+0x%X): its copy +0x%X; rows +0x%X, cursor +0x%X, "
+         "how many +0x%X; costume cursors +0x%X, counts +0x%X, lists +0x%X; its tables exe+0x%X and exe+0x%X - filled "
+         "again at a change",
+         static_cast<unsigned>(M.cs_fill - image::base()), M.cs_mask, M.cs_rows, M.cs_cursor,
+         M.cs_nrows, M.cs_ccursor, M.cs_counts, M.cs_lists, static_cast<unsigned>(M.fam_bits - image::base()),
+         static_cast<unsigned>(M.fam_counts - image::base()));
+  else
+    logf("records: the character select's lists not understood - a change shows on it the next time it opens (the "
+         "stage select and the window as ever)");
+  return true;
+}
+
+// --- the Records screen's PROFILES profile view and its EXTRAS page ------------------------------------------------
+// A row of a Records page's draw (the PROFILES profile view's, an EXTRAS mode's), as the draw makes it: its label (the
+// message the screens' message draw is given), then the number it reads at once - from [edi + d] (a block of the
+// profile's) or [esi + d] (the screen's own) - drawn as a time (cut into hours, minutes and seconds) or a count (the
+// call after the read: the screens' number draw).
+struct DrawRow {
+  uint16_t msg = 0;
+  bool from_screen = false;
+  uint32_t off = 0;
+  bool time = false;
+  uintptr_t label = 0, next = 0;
+};
+
+// A function's end: its `ret` (or `ret n`) where the int3 padding after it starts; 0 when not within `most` bytes.
+uintptr_t function_end(uintptr_t f, uint32_t most) {
+  for (uintptr_t a = f; a < f + most; ++a) {
+    if (u8at(a) == 0xC3 && u8at(a + 1) == 0xCC) return a + 1;
+    if (u8at(a) == 0xC2 && u8at(a + 2) == 0 && u8at(a + 3) == 0xCC) return a + 3;
+  }
+  return 0;
+}
+
+// A draw's rows, in its order (at most `most`); -1 when it is not as known.
+int draw_rows(uintptr_t f, DrawRow* out, int most) {
+  const uintptr_t end = function_end(f, 0x800);
+  if (!end) return -1;
+  const mem::Range body{f, end};
+  const mem::Pattern label = mem::parse_pattern(RE6CC_DRAW_LABEL);
+  int n = 0;
+  for (uintptr_t a = mem::find_pattern(body, label); a; a = mem::find_pattern(body, label, a + 1)) {
+    uintptr_t call = 0;  // the message draw's call: the label's setup's end
+    for (uintptr_t b = a + 12; b + 5 <= end && b < a + 0x40 && !call; ++b)
+      if (u8at(b) == 0xE8) call = b;
+    if (!call) return -1;
+    DrawRow r;
+    r.msg = static_cast<uint16_t>(u32at(a + 6));
+    r.label = rel(call + 1);
+    const uintptr_t rd = call + 5;
+    const uint32_t mod = u8at(rd + 1) >> 6, rm = u8at(rd + 1) & 7;
+    uintptr_t after = 0;
+    if (u8at(rd) != 0x8B) continue;  // a label with no number of its own
+    if (mod == 1 && rm == 7) {
+      r.off = u8at(rd + 2);
+      after = rd + 3;
+    } else if (mod == 0 && rm == 7) {
+      after = rd + 2;
+    } else if (mod == 2 && rm == 6) {
+      r.off = u32at(rd + 2);
+      r.from_screen = true;
+      after = rd + 6;
+    } else {
+      continue;
+    }
+    r.time = pattern_at(after, RE6CC_DRAW_TIME);
+    for (uintptr_t b = after; !r.time && !r.next && b + 5 <= end && b < after + 0x30; ++b)
+      if (u8at(b) == 0xE8) r.next = rel(b + 1);
+    if (n >= most) return -1;
+    out[n++] = r;
+  }
+  return n;
+}
+
+// The profile's Total Time Played: the PROFILES view that shows it (from the Records screen's copy, its constructor's),
+// and the profile's own field as the game's add keeps it (whole seconds, at most its most, and the minutes in a title
+// counter).
+struct ProfileLay {
+  int view = -1;
+  uint32_t copy = 0, msg = 0;  // the screen's copy, its label
+  uint32_t time = 0, most = 0;  // cSystemInfo's
+  uint32_t minutes = 0;         // cSystemInfo's: the title counter the add keeps the minutes in
+  uint32_t magic = 0;           // the add's minutes: (seconds * magic >> 32) >> shift
+  int shift = 0;
+  int counter = 0;  // that counter's number among the titles' (0: the titles not known)
+  uintptr_t add = 0;
+};
+ProfileLay P;
+bool g_profile = false;
+
+uint32_t play_minutes(uint32_t seconds) {
+  return static_cast<uint32_t>((static_cast<uint64_t>(seconds) * P.magic) >> 32) >> P.shift;
+}
+
+bool discover_profile() {
+  const uintptr_t fill = game::sig_one("kSigRecordGridFill"), add = game::sig_one("kSigPlayTimeAdd");
+  if (!fill || !add || !L.profiles_draw || !L.record) return false;
+  P.add = add;
+  P.time = u32at(add + 19);
+  P.most = u32at(add + 83);
+  P.magic = u32at(add + 127);
+  P.shift = static_cast<int>(u8at(add + 149));
+  P.minutes = u32at(add + 152);
+  if (u32at(add + 135) != P.time || u32at(add + 90) != P.most || u32at(add + 143) != u32at(add + 13) || !P.most ||
+      P.shift > 31 || P.time + 4 > L.profile_size || P.minutes + 4 > L.profile_size || P.minutes == P.time ||
+      play_minutes(3600) != 60 || play_minutes(59) != 0) {
+    logf("records: the play time's add is not as known (exe+0x%X)", static_cast<unsigned>(add - image::base()));
+    return false;
+  }
+  // The PROFILES view whose draw shows a time the screen holds.
+  for (int v = 0; v < L.nviews; ++v) {
+    DrawRow rows[16];
+    const int n = draw_rows(rel(L.profiles_draw + 30 + 8 * v), rows, 16);
+    for (int i = 0; i < n; ++i) {
+      if (!rows[i].time || !rows[i].from_screen) continue;
+      if (P.view >= 0) return false;
+      P.view = v;
+      P.copy = rows[i].off;
+      P.msg = rows[i].msg;
+    }
+  }
+  // The screen's constructor copies the profile's play time there (just before its grid's fill).
+  bool copied = false;
+  for (uintptr_t a : mem::find_all({fill - 0x100, fill}, RE6CC_RECORD_PLAY_COPY, 16))
+    copied = copied || (u32at(a + 23) == P.copy && u8at(a + 7) == L.profile && u32at(a + 10) == L.profile_size &&
+                        u32at(a + 17) == L.profile_base + P.time);
+  if (P.view < 0 || P.view == L.grid_view || !copied || P.copy + 4 > L.record->size) {
+    logf("records: the PROFILES profile view is not as known (view %d, its copy +0x%X%s)", P.view, P.copy,
+         copied ? "" : " not the constructor's");
+    return false;
+  }
+  if (L.ncounters && P.minutes >= L.counters && (P.minutes - L.counters) % 4 == 0 &&
+      (P.minutes - L.counters) / 4 < L.ncounters)
+    P.counter = static_cast<int>((P.minutes - L.counters) / 4) + 1;
+  logf("records: the PROFILES profile view (view %d): Total Time Played (message %u) - the screen's copy +0x%X (its "
+       "constructor's), the profile's cSystemInfo +0x%X (whole seconds, at most %u; its add exe+0x%X keeps the minutes "
+       "in +0x%X, title counter %d)",
+       P.view, P.msg, P.copy, P.time, P.most, static_cast<unsigned>(add - image::base()), P.minutes, P.counter);
+  return true;
+}
+
+// The EXTRAS page: the modes the screen lists (a dword each: the mode, its draw's case), the one it shows (a place in
+// that list) and how many; each mode's numbers - its draw's rows - in the profile, each with its label and the game's
+// most for it.
+struct ExtraField {
+  uint16_t msg = 0;
+  bool time = false;
+  uint32_t off = 0;   // cSystemInfo's
+  uint32_t most = 0;  // 0: not known (not offered)
+};
+struct ExtrasLay {
+  uint32_t cursor = 0, count = 0, list = 0;
+  uintptr_t names = 0;  // the modes' names (a word each, a message number): the game's table
+  uintptr_t number = 0;  // the screens' number draw (a count row's)
+  int nmodes = 0;
+  struct Mode {
+    uint32_t block = 0;
+    int n = 0;
+    ExtraField f[kExtrasRows];
+  } mode[kExtrasModes];
+};
+ExtrasLay X;
+bool g_extras = false;
+
+// The medal page's categories whose counts follow the Mercenaries' and No Mercy's numbers in the profile
+// (records_text kMedalCategory) - how a mode's high score (its match end's best: no add of its own) is told one or
+// the other's, for the most of the match's score.
+constexpr int kMedalsMercenaries = 2, kMedalsNoMercy = 3;
+
+// cSystemInfo's counter adds (every one in the game's code) by the field each adds to, with its most.
+struct AddMost {
+  uint32_t field = 0, most = 0;
+  bool time = false;
+};
+std::vector<AddMost> g_adds;
+
+void scan_adds() {
+  g_adds.clear();
+  const mem::Range text = image::text();
+  auto add = [&](uint32_t field, uint32_t most, bool time) { g_adds.push_back(AddMost{field, most, time}); };
+  for (uintptr_t a : mem::find_all(text, RE6CC_COUNT_INC, 512))
+    if (u32at(a + 2) == u32at(a + 16)) add(u32at(a + 2), u32at(a + 7), false);
+  for (uintptr_t a : mem::find_all(text, RE6CC_COUNT_ADD, 512))
+    if (u32at(a + 2) == u32at(a + 24) && u32at(a + 11) == u32at(a + 18)) add(u32at(a + 2), u32at(a + 11), false);
+  for (uintptr_t a : mem::find_all(text, RE6CC_COUNT_ADDS, 512))
+    if (u32at(a + 2) == u32at(a + 16) && u32at(a + 2) == u32at(a + 37) && u32at(a + 24) == u32at(a + 31))
+      add(u32at(a + 2), u32at(a + 24), false);
+  for (uintptr_t a : mem::find_all(text, RE6CC_TIME_ADD, 64)) {
+    const uintptr_t st = mem::find_pattern({a + 94, a + 0xA0}, RE6CC_TIME_STORE);
+    if (st && u32at(st + 2) == u32at(a + 19) && u32at(st + 10) == u32at(a + 13) && u32at(a + 83) == u32at(a + 90))
+      add(u32at(a + 19), u32at(a + 83), true);
+  }
+}
+
+// A field's most, as its add holds it (0: no add, or adds that disagree).
+uint32_t add_most(uint32_t field, bool time) {
+  uint32_t most = 0;
+  for (const AddMost& a : g_adds) {
+    if (a.field != field || a.time != time) continue;
+    if (most && most != a.most) return 0;
+    most = a.most;
+  }
+  return most;
+}
+
+bool discover_extras() {
+  const uintptr_t f = L.extras_draw;
+  if (!f || !L.record || !pattern_at(f, RE6CC_RECORD_EXTRAS)) return false;
+  const uintptr_t list_draw = rel(f + 4), table = u32at(f + 29);
+  X.cursor = u32at(f + 10);
+  X.list = u32at(f + 17);
+  X.nmodes = static_cast<int>(u8at(f + 23)) + 1;
+  const uintptr_t cnt = mem::find_pattern({list_draw, list_draw + 0x80}, RE6CC_EXTRAS_COUNT),
+                  lst = mem::find_pattern({list_draw, list_draw + 0x100}, RE6CC_EXTRAS_LIST),
+                  nm = mem::find_pattern({list_draw, list_draw + 0x180}, RE6CC_EXTRAS_NAME);
+  if (X.nmodes > kExtrasModes || !cnt || !lst || !nm || u32at(cnt + 2) != X.cursor || u32at(lst + 2) != X.list ||
+      !image::whole().contains(table))
+    return false;
+  X.count = u32at(cnt + 12);
+  X.names = u32at(nm + 7);
+  const uintptr_t label = rel(nm + 20);
+  X.number = 0;
+  for (int m = 0; m < X.nmodes; ++m) {
+    const uintptr_t c = u32at(table + 4 * m);
+    if (!pattern_at(c, RE6CC_RECORD_CASE)) return false;
+    const uintptr_t d = rel(c + 4);
+    const uintptr_t pr = mem::find_pattern({d, d + 0x80}, RE6CC_EXTRAS_PROFILE),
+                    bl = mem::find_pattern({d, d + 0x80}, RE6CC_EXTRAS_BLOCK);
+    if (!pr || !bl || u8at(pr + 2) != L.profile || u32at(pr + 5) != L.profile_size || u32at(bl + 3) < L.profile_base)
+      return false;
+    ExtrasLay::Mode& md = X.mode[m];
+    md = ExtrasLay::Mode{};
+    md.block = u32at(bl + 3) - L.profile_base;
+    DrawRow rows[kExtrasRows + 1];
+    const int n = draw_rows(d, rows, kExtrasRows + 1);
+    if (n < 1 || n > kExtrasRows) {
+      logf("records: the EXTRAS page's mode %d draw is not as known (%d rows)", m, n);
+      return false;
+    }
+    for (int i = 0; i < n; ++i) {
+      const DrawRow& r = rows[i];
+      if (r.label != label || r.from_screen || (!r.time && !r.next)) return false;
+      if (!r.time && !X.number) X.number = r.next;
+      if (!r.time && r.next != X.number) return false;
+      ExtraField& e = md.f[md.n++];
+      e.msg = r.msg;
+      e.time = r.time;
+      e.off = md.block + r.off;
+      if (e.off + 4 > L.profile_size) return false;
+    }
+  }
+  // Each number's most: its add's; a count with none, the mode's high score (its match end keeps the best of its
+  // scores) - at most a match's score, the Mercenaries' or No Mercy's as the medals that follow the mode's numbers say.
+  scan_adds();
+  int offered = 0, best = 0, none = 0;
+  for (int m = 0; m < X.nmodes; ++m) {
+    ExtrasLay::Mode& md = X.mode[m];
+    uint32_t last = 0;
+    for (int i = 0; i < md.n; ++i) last = std::max(last, md.f[i].off + 4);
+    for (int i = 0; i < md.n; ++i) {
+      ExtraField& e = md.f[i];
+      e.most = add_most(e.off, e.time);
+      if (!e.most && !e.time && g_medals) {
+        if (last == L.medal[kMedalsMercenaries].counts) e.most = static_cast<uint32_t>(merc::score_cap(false));
+        else if (last == L.medal[kMedalsNoMercy].counts) e.most = static_cast<uint32_t>(merc::score_cap(true));
+        best += e.most != 0;
+      }
+      if (e.most) ++offered;
+      else ++none;
+    }
+  }
+  const uint32_t most = L.record->size;
+  if (!offered || X.cursor + 4 > most || X.count + 4 > most || X.list + 4u * X.nmodes > most ||
+      !image::whole().contains(X.names)) {
+    logf("records: the EXTRAS page is not as known (%d numbers with a most)", offered);
+    return false;
+  }
+  logf("records: the EXTRAS page (page %d, exe+0x%X): %d modes (the screen's list +0x%X, how many +0x%X, the one shown "
+       "+0x%X; their names exe+0x%X); %d numbers offered (%d high scores at the match's most), %d not (no most known); "
+       "the adds read: %zu",
+       L.extras_page, static_cast<unsigned>(f - image::base()), X.nmodes, X.list, X.count, X.cursor,
+       static_cast<unsigned>(X.names - image::base()), offered, best, none, g_adds.size());
+  for (int m = 0; m < X.nmodes; ++m) {
+    char rows[400] = "";
+    size_t o = 0;
+    for (int i = 0; i < X.mode[m].n && o < sizeof(rows); ++i) {
+      const ExtraField& e = X.mode[m].f[i];
+      o += std::snprintf(rows + o, sizeof(rows) - o, "%s%u +0x%X%s (%u)", i ? ", " : "", e.msg, e.off,
+                         e.time ? " time" : "", e.most);
+    }
+    logf("records: EXTRAS mode %d (message %u): %s", m, mem::read<uint16_t>(X.names + 2 * m), rows);
+  }
   return true;
 }
 
@@ -1659,11 +2051,8 @@ uint8_t costume_number(int bit) {
              : 0;
 }
 // A character of the character select: how many costumes it has, the bit of its costume `k` (below 0: none).
-int family_costumes(int f) {
-  const int n = mem::read<uint8_t>(M.fam_counts + f);
-  return n < M.fam_stride ? n : M.fam_stride;
-}
-int family_bit(int f, int k) { return static_cast<int8_t>(mem::read<uint8_t>(M.fam_bits + M.fam_stride * f + k)); }
+int family_costumes(int f) { return f >= 0 && f < M.families ? M.fam_n[f] : 0; }
+int family_bit(int f, int k) { return k >= 0 && k < family_costumes(f) ? M.fam_bit[f][k] : -1; }
 // A character whose costumes the profile holds (not one of No Mercy's own: those are its extras).
 bool profile_family(int f) {
   bool any = false;
@@ -1839,9 +2228,10 @@ Screen which(const Screens& s, bool in_game) {
   if (in_game) return Screen::kNone;
   if (s.record && screen_up(s.record)) {
     const uint32_t page = mem::read<uint32_t>(s.record + L.page);
-    if (g_chapters && static_cast<int>(page) == L.profiles_page &&
-        static_cast<int>(mem::read<uint32_t>(s.record + L.view)) == L.grid_view)
-      return Screen::kChapters;
+    const int view = static_cast<int>(mem::read<uint32_t>(s.record + L.view));
+    if (g_chapters && static_cast<int>(page) == L.profiles_page && view == L.grid_view) return Screen::kChapters;
+    if (g_profile && static_cast<int>(page) == L.profiles_page && view == P.view) return Screen::kProfile;
+    if (g_extras && static_cast<int>(page) == L.extras_page) return Screen::kExtras;
     if (g_medals && static_cast<int>(page) == L.medals_page) return Screen::kMedals;
     if (g_weapons && static_cast<int>(page) == W.page) return Screen::kWeapons;
     if (g_enemies && static_cast<int>(page) == E.page) return Screen::kEnemies;
@@ -2274,7 +2664,7 @@ int apply_merc(uintptr_t prof, const Screens& s, const std::vector<MercSet>& set
     set_merc_chars(prof, chars);
     const uint64_t avail = chars_available(prof, no_mercy);
     if (s.merc_stage) fill_stage_panel(s.merc_stage, avail, no_mercy);
-    if (s.merc_char) fill_char_select(s.merc_char, avail);
+    if (s.merc_char && M.cs_known) fill_char_select(s.merc_char, avail);
   }
   logf("records: the Mercenaries' unlocks: %d stage(s) opened, %d closed again; %d costume(s) unlocked (%d Collection "
        "file(s) with them), %d locked again; %d not the profile's to change (%zu asked; %s)",
@@ -2288,9 +2678,78 @@ int apply_merc(uintptr_t prof, const Screens& s, const std::vector<MercSet>& set
   part(closed, "stage(s) closed again");
   part(unlocked, "costume(s) unlocked");
   part(locked, "costume(s) locked again");
-  if (o) note("%s.", what);
+  if (o && (unlocked || locked) && s.merc_char && !M.cs_known)
+    note("%s - the character select shows them the next time it opens.", what);
+  else if (o) note("%s.", what);
   else note("Nothing to change.");
   const int made = opened + closed + unlocked + locked + files;
+  g_changed += made;
+  return made;
+}
+
+// Seconds as the Records screen draws a time ("%d:%02d:%02d").
+void hms_text(uint32_t s, char* out, size_t n) {
+  std::snprintf(out, n, "%u:%02u:%02u", s / 3600, s / 60 % 60, s % 60);
+}
+
+// Total Time Played set, as the game's own add leaves it (the minutes in their title counter with it) - and the
+// Records screen's copy, which its PROFILES profile view draws.
+int apply_play_time(uintptr_t prof, uintptr_t screen, uint32_t seconds) {
+  const uint32_t s = std::min(seconds, P.most);
+  const uint32_t was = field<uint32_t>(prof + P.time), minutes_was = field<uint32_t>(prof + P.minutes);
+  {
+    ProfileLock lock;
+    field<uint32_t>(prof + P.time) = s;
+    field<uint32_t>(prof + P.minutes) = play_minutes(s);
+  }
+  if (screen) field<uint32_t>(screen + P.copy) = s;
+  char from[24], to[24];
+  hms_text(was, from, sizeof(from));
+  hms_text(s, to, sizeof(to));
+  logf("records: Total Time Played %s -> %s (%u s; the minutes' title counter %u -> %u)", from, to, s, minutes_was,
+       play_minutes(s));
+  if (s == was && play_minutes(s) == minutes_was) {
+    note("Nothing to change.");
+    return 0;
+  }
+  note("Total Time Played set to %s.", to);
+  ++g_changed;
+  return 1;
+}
+
+// A mode the EXTRAS page lists now (its list, as its constructor filled it).
+bool extras_lists(uintptr_t screen, int mode) {
+  const uint32_t n = std::min<uint32_t>(mem::read<uint32_t>(screen + X.count), kExtrasModes);
+  for (uint32_t i = 0; i < n; ++i)
+    if (mem::read<uint32_t>(screen + X.list + 4 * i) == static_cast<uint32_t>(mode)) return true;
+  return false;
+}
+
+// A mode's numbers on the EXTRAS page set (each held at its most) - only a mode the page lists. The page reads them
+// each frame: shown at once.
+int apply_extras(uintptr_t prof, uintptr_t screen, const std::vector<ExtraSet>& sets) {
+  int made = 0, kept = 0;
+  {
+    ProfileLock lock;
+    for (const ExtraSet& e : sets) {
+      const ExtraField* f = e.mode < X.nmodes && e.row < X.mode[e.mode].n && extras_lists(screen, e.mode)
+                                ? &X.mode[e.mode].f[e.row]
+                                : nullptr;
+      if (!f || !f->most) {
+        ++kept;
+        continue;
+      }
+      uint32_t& v = field<uint32_t>(prof + f->off);
+      const uint32_t to = std::min(e.value, f->most);
+      if (v == to) continue;
+      logf("records: EXTRAS mode %u, message %u (cSystemInfo +0x%X): %u -> %u", e.mode, f->msg, f->off, v, to);
+      v = to;
+      ++made;
+    }
+  }
+  if (kept) logf("records: %d EXTRAS change(s) not made (a mode the page does not list, or a number not offered)", kept);
+  if (made) note("%d number(s) set.", made);
+  else note("Nothing to change.");
   g_changed += made;
   return made;
 }
@@ -2536,6 +2995,7 @@ void read_view(View* v, uintptr_t prof, const Screens& s) {
       const bool no_mercy = s.mode == game::kModeNoMercy;
       v->merc_no_mercy = no_mercy;
       v->merc_char_screen = s.merc_char && screen_up(s.merc_char);
+      v->merc_char_refill = M.cs_known;
       const uint32_t open = stages_open(prof);
       v->merc_nstages = 0;
       for (int r = 0; r < M.rows && v->merc_nstages < kMercStages; ++r) {
@@ -2563,6 +3023,38 @@ void read_view(View* v, uintptr_t prof, const Screens& s) {
           c.always = (M.char_always >> bit) & 1;
         }
         if (fam.n) ++v->merc_nfamilies;
+      }
+      break;
+    }
+    case Screen::kProfile:
+      v->play_time = field<uint32_t>(prof + P.time);
+      v->play_time_most = P.most;
+      v->play_time_msg = static_cast<uint16_t>(P.msg);
+      break;
+    case Screen::kExtras: {
+      // The modes the page lists, in its order (its constructor's: the extra content there), and the one it shows.
+      const uint32_t n = std::min<uint32_t>(mem::read<uint32_t>(s.record + X.count), kExtrasModes);
+      const uint32_t shown = mem::read<uint32_t>(s.record + X.cursor);
+      v->extras_n = 0;
+      v->extras_shown = -1;
+      for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t m = mem::read<uint32_t>(s.record + X.list + 4 * i);
+        if (m >= static_cast<uint32_t>(X.nmodes)) continue;
+        if (i == shown) v->extras_shown = v->extras_n;
+        ExtraMode& em = v->extras[v->extras_n++];
+        em = ExtraMode{};
+        em.mode = static_cast<uint8_t>(m);
+        em.msg = mem::read<uint16_t>(X.names + 2 * m);
+        for (int k = 0; k < X.mode[m].n && em.n < kExtrasRows; ++k) {
+          const ExtraField& f = X.mode[m].f[k];
+          if (!f.most) continue;
+          ExtraRow& r = em.row[em.n++];
+          r.field = static_cast<uint8_t>(k);
+          r.msg = f.msg;
+          r.time = f.time;
+          r.value = field<uint32_t>(prof + f.off);
+          r.most = f.most;
+        }
       }
       break;
     }
@@ -2599,6 +3091,10 @@ void install() {
   // The Mercenaries' unlocks: the profile, its lock (the achievement's), the bits and the files a clear's rewards
   // read, the profile's save (a mode's start takes the profile back from its saved copy).
   g_merc = rewards && save && discover_merc();
+  // The profile view's play time and the EXTRAS page's numbers: the Records screen and the profile, its lock (the
+  // achievement's); the titles' counters (the play time's minutes) and the medals (the high scores) when known.
+  g_profile = screen && achievement && discover_profile();
+  g_extras = screen && achievement && discover_extras();
   g_chapters = g_chapters && screen && rewards && closing;
   g_medals = g_medals && closing;
   g_emblems = dogtag && closing;
@@ -2606,22 +3102,27 @@ void install() {
   g_weapons = g_weapons && closing;
   g_carried = g_carried && g_weapons;
   g_enemies = g_enemies && closing;
+  g_profile = g_profile && closing;
+  g_extras = g_extras && closing;
   if (!save) {
     g_dirty = nullptr;
     g_request = nullptr;
   }
-  g_known = g_chapters || g_medals || g_emblems || g_titles || g_skills || g_weapons || g_enemies || g_merc;
+  g_known = g_chapters || g_medals || g_emblems || g_titles || g_skills || g_weapons || g_enemies || g_merc ||
+            g_profile || g_extras;
   if (g_known && !hook_screens()) {
     logf("records: the screens' coming and going could not be hooked - no records windows");
     g_known = g_chapters = g_medals = g_emblems = g_titles = g_skills = g_weapons = g_carried = g_enemies = g_merc =
-        false;
+        g_profile = g_extras = false;
   }
   logf("records: %s - chapters %s, medals %s, emblems %s, titles %s, skills %s, weapons %s (saved inventories %s), "
-       "enemies %s, the Mercenaries' unlocks %s; the game's achievement %s, its profile save %s",
+       "enemies %s, the Mercenaries' unlocks %s%s, the play time %s, the extras %s; the game's achievement %s, its "
+       "profile save %s",
        g_known ? "understood" : "NOT understood (no records windows)", g_chapters ? "yes" : "no", g_medals ? "yes" : "no",
        g_emblems ? "yes" : "no", g_titles ? "yes" : "no", g_skills ? "yes" : "no", g_weapons ? "yes" : "no",
-       g_carried ? "yes" : "no", g_enemies ? "yes" : "no", g_merc ? "yes" : "no", g_achieve ? "found" : "not found",
-       save ? "found" : "not found");
+       g_carried ? "yes" : "no", g_enemies ? "yes" : "no", g_merc ? "yes" : "no",
+       g_merc && !M.cs_known ? " (the character select's lists not filled again)" : "", g_profile ? "yes" : "no",
+       g_extras ? "yes" : "no", g_achieve ? "found" : "not found", save ? "found" : "not found");
 }
 
 bool known() { return g_known; }
@@ -2701,6 +3202,9 @@ void tick(const game::Run& run) {
     std::vector<CarrySet> carried;
     std::vector<uint8_t> enemies;
     std::vector<MercSet> merc;
+    std::vector<ExtraSet> extras;
+    int play_times = 0;
+    uint32_t play_time = 0;  // the last one asked
     for (const Request& r : requests) {
       if (r.kind == Request::kChapter && v.screen == Screen::kChapters) chapters.push_back(r.chapter);
       else if (r.kind == Request::kMedal && v.screen == Screen::kMedals) medals.push_back(r.medal);
@@ -2710,6 +3214,11 @@ void tick(const game::Run& run) {
       else if (r.kind == Request::kCarry && v.screen == Screen::kWeapons && g_carried) carried.push_back(r.carry);
       else if (r.kind == Request::kEnemy && v.screen == Screen::kEnemies) enemies.push_back(r.enemy);
       else if (r.kind == Request::kMerc && v.screen == Screen::kMercenaries) merc.push_back(r.merc);
+      else if (r.kind == Request::kExtra && v.screen == Screen::kExtras) extras.push_back(r.extra);
+      else if (r.kind == Request::kPlayTime && v.screen == Screen::kProfile) {
+        ++play_times;
+        play_time = r.seconds;
+      }
     }
     int made = 0;
     if (!chapters.empty()) made += apply_chapters(prof, s.record, chapters);
@@ -2721,8 +3230,10 @@ void tick(const game::Run& run) {
     if (gi) made += apply_carried(gi, carried);
     if (!enemies.empty()) made += apply_enemies(prof, enemies);
     if (!merc.empty()) made += apply_merc(prof, s, merc);
+    if (play_times) made += apply_play_time(prof, s.record, play_time);
+    if (!extras.empty()) made += apply_extras(prof, s.record, extras);
     const size_t used = chapters.size() + medals.size() + emblems.size() + titles.size() + rows.size() + carried.size() +
-                        enemies.size() + merc.size();
+                        enemies.size() + merc.size() + extras.size() + static_cast<size_t>(play_times);
     if (used != requests.size())
       logf("records: %zu change(s) dropped - their screen is not up", requests.size() - used);
     if (made) ask_save();
@@ -2745,7 +3256,9 @@ void tick(const game::Run& run) {
                                          "the skill screen",
                                          "the Records weapons",
                                          "the Records enemies",
-                                         "the Mercenaries' stage or character select"};
+                                         "the Mercenaries' stage or character select",
+                                         "the Records profile (the play time)",
+                                         "the Records extras"};
     logf("records: screen: %s", kNames[static_cast<int>(v.screen)]);
     was = v.screen;
   }
@@ -2851,6 +3364,26 @@ void reveal_enemies(const uint8_t* entries, int n) {
     Request r;
     r.kind = Request::kEnemy;
     r.enemy = entries[i];
+    g_requests.push_back(r);
+  }
+}
+
+void set_play_time(uint32_t seconds) {
+  if (!g_lock_ready) return;
+  Lock lock;
+  Request r;
+  r.kind = Request::kPlayTime;
+  r.seconds = seconds;
+  g_requests.push_back(r);
+}
+
+void set_extras(const ExtraSet* sets, int n) {
+  if (!g_lock_ready) return;
+  Lock lock;
+  for (int i = 0; i < n; ++i) {
+    Request r;
+    r.kind = Request::kExtra;
+    r.extra = sets[i];
     g_requests.push_back(r);
   }
 }

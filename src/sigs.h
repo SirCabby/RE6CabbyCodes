@@ -1012,23 +1012,29 @@
       "?? 3B F3 72 ?? EB ?? 8B 44 24 14 BA 01 00 00 00 8B CD D3 E2 09 50 ?? 8B 74 24 14 83 44 24 10 04 8B 44 24 1C " \
       "45 3B 2E 7C ?? 83 44 24 18 ?? 83 C0 ?? 83 C6 04 89 74 24 14 89 44 24 1C 3D ?? ?? ?? ??",                    \
       1)                                                                                                            \
-  /* The character select's start (uIdStartUp32's slot 5), its lists: the player +8, sGameMan's (global +2) each  */ \
-  /* player's character chosen +12; the rows +22 (the characters shown, a dword each; +19 bytes cleared), the    */ \
-  /* cursor +34, how many rows +40; each character's costume cursor +53, its costumes +68 (+297: the cursors'),   */ \
-  /* their lists +86 (+80 bytes: 4 dwords a character), +113 a dword cleared; the costumes' bits +129 (+323 a     */ \
-  /* character, a signed byte each: below 0 none), how many +170 (a byte a character, at most +266 listed), the  */ \
-  /* characters +338; the screen's copy of the characters available +214 (low) and +220 (high).                  */ \
+  /* The character select's start (uIdStartUp32's slot 5), its lists cleared and the loop over the characters    */ \
+  /* set up: the rows +6 (the characters shown, a dword each; +3 bytes cleared), the cursor +18, how many rows    */ \
+  /* +24; each character's costume cursor +37, its costumes +52, their lists +70 (+64 bytes: 4 dwords a          */ \
+  /* character), the costume cursors' complement +84, a dword cleared +97; the costumes' bits +113 - then `jmp`  */ \
+  /* +129 into the loop (RE6CC_MERC_CHAR_LOOP, RE6CC_MERC_CHAR_COSTUMES). Matched in three pieces since          */ \
+  /* 2026-11-16: the one pattern, alignment padding and all, missed the May 2013 build (a user's log: "0         */ \
+  /* match(es)"); a later build's start sets a byte of its own first (+0x318, the class's last field), which     */ \
+  /* moves the loops and their padding.                                                                          */ \
   SIG(kSigMercCharFill,                                                                                             \
-      "8B 0D ?? ?? ?? ?? 8B 46 ?? 8B 94 81 ?? ?? ?? ?? 33 ED 6A ?? 8D BE ?? ?? ?? ?? 55 57 89 54 24 38 89 AE ?? ?? " \
-      "?? ?? 89 AE ?? ?? ?? ?? E8 ?? ?? ?? ?? 6A ?? 8D 9E ?? ?? ?? ?? 55 53 E8 ?? ?? ?? ?? 6A ?? 8D 86 ?? ?? ?? ?? " \
-      "55 50 E8 ?? ?? ?? ?? 68 ?? ?? ?? ?? 8D 8E ?? ?? ?? ?? 55 51 E8 ?? ?? ?? ?? 33 C0 BA ?? ?? ?? ?? 83 C4 30 8B " \
-      "CB 2B D6 89 AE ?? ?? ?? ?? 89 6C 24 10 89 44 24 14 C7 44 24 1C ?? ?? ?? ?? 89 7C 24 20 89 4C 24 18 89 54 24 " \
-      "24 EB ?? 8D A4 24 00 00 00 00 8B 54 24 24 33 DB C7 01 00 00 00 00 33 ED 38 98 ?? ?? ?? ?? 76 ?? 03 D1 89 54 " \
-      "24 28 8D 64 24 00 8B 54 24 1C 0F BE 3C 1A 85 FF 78 ?? B8 01 00 00 00 33 D2 8B CF E8 ?? ?? ?? ?? 23 86 ?? ?? " \
-      "?? ?? 23 96 ?? ?? ?? ?? 0B C2 74 ?? 8B 44 24 28 03 C5 89 9C 86 ?? ?? ?? ?? 39 7C 24 2C 75 ?? 8B 4C 24 10 8B " \
-      "54 24 18 89 8E ?? ?? ?? ?? 89 2A 45 83 FD ?? 7D ?? 8B 44 24 14 0F B6 88 ?? ?? ?? ?? 43 3B D9 7C ?? EB ?? 8B " \
-      "44 24 14 8B 4C 24 18 89 69 ?? 85 ED 74 ?? 8B 54 24 20 FF 44 24 10 89 02 83 C2 04 89 54 24 20 83 44 24 1C ?? " \
-      "40 83 C1 04 89 44 24 14 89 4C 24 18 83 F8 ?? 0F 82 ?? ?? ?? ?? 8B 54 24 10 6A 00 89 96 ?? ?? ?? ??",         \
+      "33 ED 6A ?? 8D BE ?? ?? ?? ?? 55 57 89 54 24 ?? 89 AE ?? ?? ?? ?? 89 AE ?? ?? ?? ?? E8 ?? ?? ?? ?? 6A ?? 8D " \
+      "9E ?? ?? ?? ?? 55 53 E8 ?? ?? ?? ?? 6A ?? 8D 86 ?? ?? ?? ?? 55 50 E8 ?? ?? ?? ?? 68 ?? ?? ?? ?? 8D 8E ?? ?? " \
+      "?? ?? 55 51 E8 ?? ?? ?? ?? 33 C0 BA ?? ?? ?? ?? 83 C4 30 8B CB 2B D6 89 AE ?? ?? ?? ?? 89 6C 24 10 89 44 24 " \
+      "14 C7 44 24 1C ?? ?? ?? ?? 89 7C 24 20 89 4C 24 18 89 54 24 24 EB ??",                                      \
+      1)                                                                                                            \
+  /* The play time's add (cSystemInfo's, thiscall (seconds as a float), ret 4; sBioMain's frame calls it): the   */ \
+  /* fraction kept +13 (and +143), Total Time Played in whole seconds +19 (and +135), held at its most +83 (and   */ \
+  /* +90); then the minutes into a title counter +152 - the seconds times +127 (`mul`), shifted right +149.      */ \
+  SIG(kSigPlayTimeAdd,                                                                                              \
+      "83 EC 0C D9 44 24 10 56 57 8B F9 D8 87 ?? ?? ?? ?? 8B B7 ?? ?? ?? ?? 83 EC 08 D9 54 24 10 DD 1C 24 E8 ?? ?? " \
+      "?? ?? D9 7C 24 20 83 C4 08 0F B7 44 24 18 0D 00 0C 00 00 89 44 24 0C D9 6C 24 0C DF 7C 24 0C 8B 44 24 0C D9 " \
+      "6C 24 18 85 C0 74 ?? 03 F0 81 FE ?? ?? ?? ?? 72 05 BE ?? ?? ?? ?? 89 44 24 18 DB 44 24 18 85 C0 79 06 D8 05 " \
+      "?? ?? ?? ?? D8 6C 24 08 D9 5C 24 08 F3 0F 10 44 24 08 B8 ?? ?? ?? ?? F7 E6 89 B7 ?? ?? ?? ?? F3 0F 11 87 ?? " \
+      "?? ?? ?? C1 EA ?? 89 97 ?? ?? ?? ?? 5F 5E 83 C4 0C C2 04 00",                                               \
       1)                                                                                                            \
   /* The menus' notices of what an online event gave: its costumes - a table of (bit, file) pairs +6 (to the     */ \
   /* tail's end: RE6CC_MERC_EVENTS_TAIL) each a costume's bit and the Collection file that comes with it.         */ \
@@ -1246,3 +1252,60 @@
 // it), the last step +10, the byte table +20 into the jump table +27. The closing step's case starts with the
 // menus' profile save (`mov ecx, esi; call` - kSigProfileSave).
 #define RE6CC_SCREEN_STEPS "8B 46 ?? 25 FF 00 00 00 83 F8 ?? 0F 87 ?? ?? ?? ?? 0F B6 90 ?? ?? ?? ?? FF 24 95 ?? ?? ?? ??"
+// The character select's start, after kSigMercCharFill (each piece where the one before ends, or past the alignment
+// padding a build puts there: at most 15 bytes). Its loop over the characters, entered 4 bytes in (kSigMercCharFill's
+// `jmp`): a character's costume count's place cleared, the costumes counted - how many (a byte a character) +16.
+#define RE6CC_MERC_CHAR_LOOP "8B 54 24 24 33 DB C7 01 00 00 00 00 33 ED 38 98 ?? ?? ?? ?? 76 ?? 03 D1 89 54 24 ??"
+// ... its loop over a character's costumes: a costume offered while the screen's copy of the characters available
+// (+28 low, +34 high) has its bit - its place written into the character's list +51, the costume chosen before
+// its costume cursor (+71: the row cursor) - at most +80 costumes (the inner `jl` +97 back to this piece's start);
+// how many +90 (the byte read again), the character's count (+111: the counts less the cursors); the next
+// character's bits +137 bytes on, the characters +152 (the outer `jb` +153, rel +155, back to RE6CC_MERC_CHAR_LOOP);
+// how many rows +167.
+#define RE6CC_MERC_CHAR_COSTUMES                                                                                     \
+  "8B 54 24 1C 0F BE 3C 1A 85 FF 78 ?? B8 01 00 00 00 33 D2 8B CF E8 ?? ?? ?? ?? 23 86 ?? ?? ?? ?? 23 96 ?? ?? ?? " \
+  "?? 0B C2 74 ?? 8B 44 24 28 03 C5 89 9C 86 ?? ?? ?? ?? 39 7C 24 2C 75 ?? 8B 4C 24 10 8B 54 24 18 89 8E ?? ?? ?? " \
+  "?? 89 2A 45 83 FD ?? 7D ?? 8B 44 24 14 0F B6 88 ?? ?? ?? ?? 43 3B D9 7C ?? EB ?? 8B 44 24 14 8B 4C 24 18 89 69 " \
+  "?? 85 ED 74 ?? 8B 54 24 20 FF 44 24 10 89 02 83 C2 04 89 54 24 20 83 44 24 1C ?? 40 83 C1 04 89 44 24 14 89 4C " \
+  "24 18 83 F8 ?? 0F 82 ?? ?? ?? ?? 8B 54 24 10 6A 00 89 96 ?? ?? ?? ??"
+// --- the profile and extras windows' code, matched only where the signatures above lead (records.cpp) ---------------
+// The Records screen's EXTRAS page (the frame's page 4: kSigRecordPages' case at +72, rel +75; thiscall): the list's
+// draw called +3 (rel +4), the mode shown (a place in the screen's list) +10, the list +17 (a dword each, a mode),
+// the last mode +23, the jump table +29 - each mode's case `mov ecx, esi; pop esi; jmp draw` (rel +4 in it).
+#define RE6CC_RECORD_EXTRAS "56 8B F1 E8 ?? ?? ?? ?? 8B 86 ?? ?? ?? ?? 8B 84 86 ?? ?? ?? ?? 83 F8 ?? 77 ?? FF 24 85 ?? ?? ?? ??"
+#define RE6CC_RECORD_CASE "8B CE 5E E9"
+// ... its list's draw: the mode shown +2, how many +12; the list +2 (`lea ecx`); a mode's name (a word, a message
+// number, from the game's table +7) drawn by the screens' message draw (called +19, rel +20).
+#define RE6CC_EXTRAS_COUNT "8B 86 ?? ?? ?? ?? 89 44 24 ?? 8B 86 ?? ?? ?? ?? 33 DB"
+#define RE6CC_EXTRAS_LIST "8D 8E ?? ?? ?? ?? 8D 7B ??"
+#define RE6CC_EXTRAS_NAME "8B 08 52 0F BF 14 4D ?? ?? ?? ?? 68 ?? ?? ?? ?? 52 8B CE E8 ?? ?? ?? ??"
+// A mode's draw: its numbers' block in the profile in use - `mov ecx, [eax + in use]` (+2), `imul ecx, ecx, size`
+// (+5), then `lea edi, [ecx + eax + block]` (+3: from sInfoMan's start).
+#define RE6CC_EXTRAS_PROFILE "8B 48 ?? 69 C9 ?? ?? ?? ??"
+#define RE6CC_EXTRAS_BLOCK "8D BC 01 ?? ?? ?? ??"
+// A row of a Records page's draw (the PROFILES profile view's, the EXTRAS modes'): its label pushed last (`push x;
+// push message; mov ecx, esi` - the message +6) for the message draw, which the number's read follows at once
+// (`mov reg, [edi + d8]`, `[edi]` or `[esi + d32]`); a time read is cut into hours, minutes and seconds
+// (RE6CC_DRAW_TIME after it), a count drawn by the screens' number draw (the next call).
+#define RE6CC_DRAW_LABEL "68 ?? ?? 00 00 68 ?? ?? 00 00 8B CE"
+#define RE6CC_DRAW_TIME "33 D2 B9 3C 00 00 00 F7 F1"
+// The Records screen's constructor (before kSigRecordGridFill), its copy of the profile in use's play time for the
+// PROFILES profile view: sInfoMan's global +1, the profile in use +7, a profile's size +10, the play time +17 (from
+// sInfoMan's start), the screen's copy +23.
+#define RE6CC_RECORD_PLAY_COPY "A1 ?? ?? ?? ?? 8B 48 ?? 69 C9 ?? ?? ?? ?? 8B 94 01 ?? ?? ?? ?? 89 96 ?? ?? ?? ??"
+// cSystemInfo's counter adds (thiscall), every one in the code (each the EXTRAS page's numbers' own): one more
+// (`inc`, ret) - the field +2 (and +16), its most +7; n more (ret 4) - the field +2 (+24), the most +11 (+18); n more,
+// none below 0 - the field +2 (+16, +37), the most +24 (+31).
+#define RE6CC_COUNT_INC "8B 81 ?? ?? ?? ?? 3D ?? ?? ?? ?? 73 ?? 40 89 81 ?? ?? ?? ?? C3"
+#define RE6CC_COUNT_ADD "8B 81 ?? ?? ?? ?? 03 44 24 04 3D ?? ?? ?? ?? 72 ?? B8 ?? ?? ?? ?? 89 81 ?? ?? ?? ?? C2 04 00"
+#define RE6CC_COUNT_ADDS                                                                                             \
+  "8B 81 ?? ?? ?? ?? 03 44 24 04 79 ?? 33 C0 89 81 ?? ?? ?? ?? C2 04 00 3D ?? ?? ?? ?? 76 ?? B8 ?? ?? ?? ?? 89 81 " \
+  "?? ?? ?? ?? C2 04 00"
+// ... and its time adds (the play time's, kSigPlayTimeAdd, and each mode's; thiscall (seconds), ret 4): the
+// fraction +13, the seconds +19, the most +83 (+90); stored (RE6CC_TIME_STORE, after it: the seconds +2, the fraction
+// +10).
+#define RE6CC_TIME_ADD                                                                                               \
+  "83 EC 0C D9 44 24 10 56 57 8B F9 D8 87 ?? ?? ?? ?? 8B B7 ?? ?? ?? ?? 83 EC 08 D9 54 24 10 DD 1C 24 E8 ?? ?? ?? " \
+  "?? D9 7C 24 20 83 C4 08 0F B7 44 24 18 0D 00 0C 00 00 89 44 24 0C D9 6C 24 0C DF 7C 24 0C 8B 44 24 0C D9 6C 24 " \
+  "18 85 C0 74 ?? 03 F0 81 FE ?? ?? ?? ?? 72 05 BE ?? ?? ?? ??"
+#define RE6CC_TIME_STORE "89 B7 ?? ?? ?? ?? F3 0F 11 87 ?? ?? ?? ??"

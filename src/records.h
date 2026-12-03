@@ -42,6 +42,11 @@
 //   Chris', Jake's and the Agent's Default always there - with the Collection file the game gives with a costume.
 //   The stage select shows a stage at once (it reads the profile each frame); its side panel and the character
 //   select's rows (filled at their start) are filled again as their start fills them.
+// - beside the Records screen's PROFILES profile view: the profile's Total Time Played (whole seconds, at most the
+//   game's own most), with the minutes the game's play-time titles count (a title counter the game's own add keeps
+//   with it) and the screen's copy, so the view shows it at once.
+// - beside the Records screen's EXTRAS page: each extra mode's numbers the page shows (times played, the time played,
+//   the mode's own counts - each at most the game's own most; the Mercenaries' high scores the match's score's).
 //
 // The game's achievement call (sInfoMan's) and its profile save (the steps the menus take as they close with the
 // profile changed) are the two game calls here, both the user's choice (2026-11-06); the rest is field writes,
@@ -51,7 +56,19 @@
 // game's own save (the skill screen's: its own, as it closes).
 namespace re6cc::records {
 
-enum class Screen : uint8_t { kNone, kChapters, kMedals, kEmblems, kTitles, kSkills, kWeapons, kEnemies, kMercenaries };
+enum class Screen : uint8_t {
+  kNone,
+  kChapters,
+  kMedals,
+  kEmblems,
+  kTitles,
+  kSkills,
+  kWeapons,
+  kEnemies,
+  kMercenaries,
+  kProfile,  // the Records screen's PROFILES page, its profile view (Total Time Played)
+  kExtras,   // the Records screen's EXTRAS page
+};
 
 constexpr int kChars = 7;        // the records' characters: Leon, Helena, Chris, Piers, Jake, Sherry, Ada
 constexpr int kDifficulties = 5; // Amateur, Normal, Veteran, Professional, No Hope
@@ -72,6 +89,8 @@ constexpr int kMaxEnemyRows = 96;   // the ENEMIES page's rows (the game's: 86; 
 constexpr int kMercStages = 10;     // a Mercenaries mode's stages (the stage select's rows)
 constexpr int kMercFamilies = 16;   // the character select's characters (the game's: 13 - nine the profile's)
 constexpr int kMercCostumes = 4;    // a character's costumes at most (Default, Costume 1-3)
+constexpr int kExtrasModes = 8;     // the EXTRAS page's modes (the game's: 7)
+constexpr int kExtrasRows = 12;     // a mode's numbers the page shows (the game's: 5-8)
 
 struct Cell {
   bool cleared = false;
@@ -170,6 +189,22 @@ struct MercFamily {
   MercCostume costume[kMercCostumes];
 };
 
+// A number of the EXTRAS page, as a mode's draw shows it: its label (the message the page draws: records_text
+// record_label), a time (seconds, drawn h:mm:ss) or a count.
+struct ExtraRow {
+  uint8_t field = 0;  // its place among the mode's draw's numbers (ExtraSet's row)
+  uint16_t msg = 0;
+  bool time = false;
+  uint32_t value = 0;
+  uint32_t most = 0;  // the game's own most (its add's; a high score the match's score's)
+};
+struct ExtraMode {
+  uint8_t mode = 0;  // the page's mode (its draw's case: 0 Agent Hunt ... 6 Siege)
+  uint16_t msg = 0;  // its name (the message the page's list draws)
+  int n = 0;
+  ExtraRow row[kExtrasRows];
+};
+
 struct View {
   bool known = false;         // the records were understood in the game (the windows can be offered)
   Screen screen = Screen::kNone;
@@ -205,10 +240,17 @@ struct View {
   // select); the mode's stages in the stage select's order; the profile's characters in the character select's
   // order, with their costumes (both modes share them; No Mercy's own four are always there, not the profile's)
   bool merc_no_mercy = false, merc_char_screen = false;
+  bool merc_char_refill = false;  // the character select's lists are filled again at a change (its start understood)
   int merc_nstages = 0;
   MercStage merc_stage[kMercStages];
   int merc_nfamilies = 0;
   MercFamily merc_family[kMercFamilies];
+  // kProfile: Total Time Played (whole seconds), the game's most for it, its label (the message the view draws)
+  uint32_t play_time = 0, play_time_most = 0;
+  uint16_t play_time_msg = 0;
+  // kExtras: the page's modes in its list's order, and the one it shows (a place in that list; -1 none)
+  int extras_n = 0, extras_shown = -1;
+  ExtraMode extras[kExtrasModes];
 };
 
 // Any thread: what the tick last read (the view of the screen that is up), and just which screen.
@@ -259,8 +301,18 @@ struct MercSet {
   bool open = false;
 };
 void set_merc(const MercSet* sets, int n);
+// Beside the PROFILES profile view: Total Time Played set (whole seconds; held at the game's most).
+void set_play_time(uint32_t seconds);
+// Beside the EXTRAS page: a mode's number (by the mode and its place among the mode's numbers: ExtraRow's field) set
+// (held at its most).
+struct ExtraSet {
+  uint8_t mode = 0;
+  uint8_t row = 0;
+  uint32_t value = 0;
+};
+void set_extras(const ExtraSet* sets, int n);
 
-void init();                      // from DllMain: the lock
+void init();                    // from DllMain: the lock
 void install();                   // from boot::started(), after game::discover()
 bool known();
 void remove_hooks();              // the screens' hooks out (unloading)

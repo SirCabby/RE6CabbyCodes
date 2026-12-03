@@ -3603,6 +3603,97 @@ inline constexpr const char* kMercCostumeName[kMercCostumeNames] = {
     "Agent",
 };
 
+// The Records pages' labels the profile and extras windows show, by the message number the page's draw gives the
+// game's message draw: mes_system's 2224-2304 (PROFILES' "Total Time Played", EXTRAS' modes
+// and their numbers); from 0xB00 the update file's (nativePC\update\mes_update, the number less 0xB00): the
+// DLC modes' numbers.
+struct Label {
+  int msg;
+  const char* text;
+};
+inline constexpr int kRecordLabels = 74;
+inline constexpr Label kRecordLabel[kRecordLabels] = {
+    {2224, "ENEMIES"},
+    {2225, "MEDALS"},
+    {2226, "EXTRAS"},
+    {2227, "Completed"},
+    {2228, "Times Rescued"},
+    {2229, "Times Saved from Dying"},
+    {2231, "%"},
+    {2232, "Serpent Emblems Found"},
+    {2233, "Skill Points Earned"},
+    {2234, "SKILL POINTS"},
+    {2235, "Total Time Played"},
+    {2236, "Rescued Partner"},
+    {2237, "Rescued by Partner"},
+    {2238, "Saved Partner"},
+    {2239, "Saved by Partner"},
+    {2240, "Times Restored Own Health"},
+    {2241, "Average Time"},
+    {2242, "Sec."},
+    {2250, "Times Used"},
+    {2251, "Enemies Defeated"},
+    {2252, "Accuracy"},
+    {2253, "Headshots"},
+    {2254, "Reloads"},
+    {2255, "Quick Shots"},
+    {2256, "Times Defeated"},
+    {2260, "Distance Covered"},
+    {2261, "Walking"},
+    {2262, "Running"},
+    {2263, "Dashing"},
+    {2264, "Swimming"},
+    {2265, "Crawling"},
+    {2266, "Moving on back"},
+    {2267, "Snow Mobile"},
+    {2268, "Military Vehicle"},
+    {2269, "VTOL"},
+    {2270, "Helicopter"},
+    {2271, "Motorcycle"},
+    {2272, "km"},
+    {2273, "m"},
+    {2276, "AGENT HUNT"},
+    {2277, "THE MERCENARIES"},
+    {2278, "SURVIVORS"},
+    {2279, "ONSLAUGHT"},
+    {2280, "PREDATOR"},
+    {2281, "SIEGE"},
+    {2282, "THE MERCENARIES NO MERCY"},
+    {2283, "THE MERCENARIES NO MERCY"},
+    {2285, "Times Played"},
+    {2286, "Total Time Played"},
+    {2287, "Agents Killed"},
+    {2288, "Creature Invasions"},
+    {2289, "Creature Kills"},
+    {2290, "High Score"},
+    {2291, "Hidden Bosses Encountered"},
+    {2292, "Wins"},
+    {2293, "Times MVP Awarded"},
+    {2294, "Times Defeated"},
+    {2295, "Times Resurrected"},
+    {2296, "Times Creatures Sent"},
+    {2297, "Times Creatures Received"},
+    {2298, "Times Civilians Defeated"},
+    {2299, "Times Civilians Rescued"},
+    {2300, "Times Ustanak Defeated"},
+    {2302, "CAMPAIGNS"},
+    {2303, "SURVIVORS (DEATH MATCH)"},
+    {2304, "SURVIVORS (TEAM BATTLE)"},
+    {3291, "Wins (TEAM MATCH)"},
+    {3292, "Came in 1st (DEATH MATCH)"},
+    {3293, "Enemies Sent"},
+    {3294, "Enemies from opponent"},
+    {3295, "Came in 1st"},
+    {3296, "BSAA agents defeated"},
+    {3297, "BSAA agents rescued"},
+    {3298, "SURVIVORS (Team Match)"},
+};
+inline const char* record_label(int msg) {
+  for (const Label& l : kRecordLabel)
+    if (l.msg == msg) return l.text;
+  return nullptr;
+}
+
 // The medal page's categories (0: the campaigns, 1: Agent Hunt, 2/3: the Mercenaries and No Mercy,
 // 4/5: Survivors, 6: Onslaught, 7: Predator, 8: Siege).
 inline constexpr const char* kMedalCategory[9] = {"CAMPAIGNS", "AGENT HUNT", "THE MERCENARIES", "THE MERCENARIES NO MERCY", "SURVIVORS (DEATH MATCH)", "SURVIVORS (TEAM BATTLE)", "ONSLAUGHT", "PREDATOR", "SIEGE"};

@@ -242,6 +242,11 @@ void hms(float seconds, char* out, size_t n) {
   std::snprintf(out, n, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
 }
 
+// Whole seconds as the Records screen draws a time (a float cannot hold the game's most, 35,999,999, exactly).
+void hms_whole(uint32_t s, char* out, size_t n) {
+  std::snprintf(out, n, "%u:%02u:%02u", s / 3600, s / 60 % 60, s % 60);
+}
+
 // The switches that have sections of their own (counted in their headings).
 bool results_switch(int k) { return k == sw::kFreezePlaytime || k == sw::kNoDeathCount || k == sw::kNoMissCount; }
 bool merc_switch(int k) { return k == sw::kEndlessCombo || k == sw::kComboTime || k == sw::kAutoKill; }
@@ -783,6 +788,8 @@ const char* const kEnemiesWindow = "Resident Evil 6 - Cabby Codes: enemies  v" R
 const char* const kMercWindow = "Resident Evil 6 - Cabby Codes: the Mercenaries  v" RE6CC_VERSION "###RE6CC mercenaries";
 const char* const kNoMercyWindow =
     "Resident Evil 6 - Cabby Codes: the Mercenaries No Mercy  v" RE6CC_VERSION "###RE6CC mercenaries";
+const char* const kProfileWindow = "Resident Evil 6 - Cabby Codes: profile  v" RE6CC_VERSION "###RE6CC profile";
+const char* const kExtrasWindow = "Resident Evil 6 - Cabby Codes: extras  v" RE6CC_VERSION "###RE6CC extras";
 
 // The chapter grid's edits waiting for Apply: -1 none, 0 not cleared, 1 + rank cleared at that rank.
 int8_t g_chap_edit[records::kChars][records::kDifficulties][records::kChapters];
@@ -829,6 +836,17 @@ bool g_enemy_hidden_only = false;
 // The Mercenaries window's ticks as clicked: a stage's (by its bit) and a costume's (by its bit).
 SkillPending g_merc_stage_pending[32];
 SkillPending g_merc_costume_pending[64];
+// The profile window's play time as typed (h:mm:ss), waiting for Set; while not typing it follows the profile.
+TimeEdit g_play_time;
+// The extras window: each number as typed (by the mode and its place among the mode's numbers) - a count, or a time's
+// text - waiting for Apply; the tab, and the mode the game's page showed last.
+struct ExtraEdit {
+  int v = 0;
+  char text[16] = "";
+  bool typing = false;
+};
+ExtraEdit g_extra_edit[records::kExtrasModes][records::kExtrasRows];
+int g_extra_tab = -1, g_extra_game = -1;
 
 void forget_records_edits() {
   std::memset(g_chap_edit, -1, sizeof(g_chap_edit));
@@ -848,6 +866,10 @@ void forget_records_edits() {
   for (SkillPending& p : g_enemy_pending) p = SkillPending{};
   for (SkillPending& p : g_merc_stage_pending) p = SkillPending{};
   for (SkillPending& p : g_merc_costume_pending) p = SkillPending{};
+  g_play_time.typing = false;
+  for (auto& m : g_extra_edit)
+    for (ExtraEdit& e : m) e.typing = false;
+  g_extra_game = -1;
 }
 
 int cell_value(const records::Cell& c) { return c.cleared ? 1 + c.rank : 0; }
@@ -861,8 +883,8 @@ int time_seconds(float t, float most) {
 }
 
 // A time typed back into seconds: "h:mm:ss", "m:ss" or seconds - the first part any size, the ones after it
-// 0-59 - held at the game's most. False when it is not one.
-bool parse_time(const char* text, float most, int* out) {
+// 0-59 - held at `most` (0: none). False when it is not one.
+bool parse_seconds(const char* text, long long most, long long* out) {
   int part[3] = {}, n = 0, digits = 0;
   for (const char* q = text;; ++q) {
     if (*q >= '0' && *q <= '9') {
@@ -879,8 +901,15 @@ bool parse_time(const char* text, float most, int* out) {
   }
   long long s = 0;
   for (int i = 0; i <= n; ++i) s = s * 60 + part[i];
-  const long long m = most > 0 ? static_cast<long long>(most) : s;
-  *out = static_cast<int>(s < m ? s : m);
+  *out = most > 0 && s > most ? most : s;
+  return true;
+}
+
+// ... held at the game's most (a chapter's best time's).
+bool parse_time(const char* text, float most, int* out) {
+  long long s = 0;
+  if (!parse_seconds(text, most > 0 ? static_cast<long long>(most) : 0, &s)) return false;
+  *out = static_cast<int>(s);
   return true;
 }
 
@@ -911,10 +940,10 @@ void type_time(TimeEdit& t, int seconds) {
 }
 
 // A records window, placed and sized as the panel is on its first showing (the layout file keeps it after).
-bool begin_records_window(const char* id, float width = 620) {
+bool begin_records_window(const char* id, float width = 620, float height = 600) {
   const ImGuiIO& io = ImGui::GetIO();
   ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - scaled(width + 20), scaled(40)), ImGuiCond_FirstUseEver);
-  ImGui::SetNextWindowSize(ImVec2(scaled(width), scaled(600)), ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowSize(ImVec2(scaled(width), scaled(height)), ImGuiCond_FirstUseEver);
   ImGui::SetNextWindowSizeConstraints(ImVec2(scaled(380), scaled(200)), io.DisplaySize);
   if (!ImGui::Begin(id, nullptr)) {
     ImGui::End();
@@ -1148,9 +1177,8 @@ void draw_chapters(const records::View& v) {
   ImGui::TextDisabled("Orange: picked or typed, waiting for Apply all. The Agent's records are Ada's.");
 }
 
-// A category's name as a tab shows it ("THE MERCENARIES" -> "The Mercenaries").
-void category_name(int c, char* out, size_t n) {
-  const char* s = records_text::kMedalCategory[c];
+// A name in capitals as a tab shows it ("THE MERCENARIES" -> "The Mercenaries").
+void title_case(const char* s, char* out, size_t n) {
   size_t i = 0;
   bool start = true;
   for (; s[i] && i + 1 < n; ++i) {
@@ -1160,6 +1188,9 @@ void category_name(int c, char* out, size_t n) {
   }
   out[i] = '\0';
 }
+
+// A medal category's name as a tab shows it.
+void category_name(int c, char* out, size_t n) { title_case(records_text::kMedalCategory[c], out, n); }
 
 void draw_medals(const records::View& v) {
   // The tab follows the category the game's page shows, as it changes there.
@@ -2058,6 +2089,11 @@ void draw_merc(const records::View& v) {
         if (!costume_on[f][k]) costume(v.merc_family[f].costume[k], true);
   ImGui::EndDisabled();
   item_help("Unlock every character and costume of the character select, with their Collection files.");
+  // A game whose character select the mod cannot fill again (its start not as known): a costume shows there the next
+  // time it opens.
+  const bool refill_note = v.merc_char_screen && !v.merc_char_refill;
+  if (refill_note)
+    ImGui::TextDisabled("A costume changed here shows on this screen the next time it opens (go back a screen).");
   if (ImGui::BeginChild("merc", ImVec2(0, -footer(0)), ImGuiChildFlags_Borders)) {
     ImGui::SeparatorText(v.merc_no_mercy ? "No Mercy's stages" : "The Mercenaries' stages");
     if (ImGui::BeginTable("stages", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
@@ -2151,6 +2187,189 @@ void draw_merc(const records::View& v) {
   if (!sets.empty()) records::set_merc(sets.data(), static_cast<int>(sets.size()));
 }
 
+// Beside the Records screen's PROFILES profile view: Total Time Played.
+void draw_profile(const records::View& v) {
+  const uint32_t most = v.play_time_most;
+  char now[24], most_text[24];
+  hms_whole(v.play_time, now, sizeof(now));
+  hms_whole(most, most_text, sizeof(most_text));
+  TimeEdit& t = g_play_time;
+  long long typed = -1;
+  if (!t.typing) std::snprintf(t.text, sizeof(t.text), "%s", now);
+  const bool valid = parse_seconds(t.text, most, &typed);
+  if (t.typing && valid && typed == static_cast<long long>(v.play_time)) t.typing = false;  // the profile holds it
+  const bool pending = t.typing && valid;
+  const char* label = records_text::record_label(v.play_time_msg);
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(label ? label : "Total Time Played");
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(scaled(120));
+  // As the chapters' times: the first key typed turns it orange from the next frame.
+  const bool orange = t.typing;
+  if (orange) ImGui::PushStyleColor(ImGuiCol_Text, kOrange);
+  if (ImGui::InputText("##playtime", t.text, sizeof(t.text),
+                       ImGuiInputTextFlags_CallbackCharFilter | ImGuiInputTextFlags_AutoSelectAll, time_chars))
+    t.typing = true;
+  if (orange) ImGui::PopStyleColor();
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!pending);
+  if (ImGui::Button("Set##playtime")) records::set_play_time(static_cast<uint32_t>(typed));
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!t.typing);
+  if (ImGui::Button("Undo##playtime")) t.typing = false;
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  ImGui::TextDisabled("(?)");
+  char help[600];
+  std::snprintf(help, sizeof(help),
+                "Your Total Time Played, as the Records screen shows it: hours:minutes:seconds (m:ss or seconds "
+                "work too), at most %s - the most the game itself counts. Set changes it at once there.\n\nThe "
+                "play-time titles count the same time in minutes (Newbie at 5 hours, Been Around the Block at 15, "
+                "Expert at 50, Hardcore Player at 100): the Dog Tag screen awards one reached the next time it opens, "
+                "as play would; a title held stays held.\n\nYour profile is saved after each change.",
+                most_text);
+  item_help(help);
+  if (t.typing && !valid) ImGui::TextColored(kOrange, "Not a time: type hours:minutes:seconds, as 12:34:56.");
+  else ImGui::TextDisabled("h:mm:ss, at most %s", most_text);
+}
+
+// A number typed in the extras window: its value (a time's held at its most, a count's at its own on input), or -1
+// when a time's text is not one.
+long long extra_typed(const ExtraEdit& e, const records::ExtraRow& r) {
+  if (!r.time) return e.v;
+  long long s = 0;
+  return parse_seconds(e.text, r.most, &s) ? s : -1;
+}
+
+// Beside the Records screen's EXTRAS page: each extra mode's numbers, a tab a mode (the page's list).
+void draw_extras(const records::View& v) {
+  // The tab follows the mode the game's page shows, as it changes there.
+  bool follow = false;
+  const int game_mode = v.extras_shown >= 0 ? v.extras[v.extras_shown].mode : -1;
+  if (game_mode >= 0 && game_mode != g_extra_game) {
+    g_extra_game = game_mode;
+    g_extra_tab = game_mode;
+    follow = true;
+  }
+  int pending = 0;
+  for (int i = 0; i < v.extras_n; ++i) {
+    const records::ExtraMode& m = v.extras[i];
+    for (int k = 0; k < m.n; ++k) {
+      const records::ExtraRow& r = m.row[k];
+      ExtraEdit& e = g_extra_edit[m.mode % records::kExtrasModes][r.field % records::kExtrasRows];
+      if (!e.typing) {
+        e.v = static_cast<int>(r.value);
+        hms_whole(r.value, e.text, sizeof(e.text));
+      } else if (extra_typed(e, r) == static_cast<long long>(r.value)) {
+        e.typing = false;
+      }
+      pending += e.typing && extra_typed(e, r) >= 0;
+    }
+  }
+  auto set_of = [](const records::ExtraMode& m, const records::ExtraRow& r, long long value) {
+    records::ExtraSet x;
+    x.mode = m.mode;
+    x.row = r.field;
+    x.value = static_cast<uint32_t>(value);
+    return x;
+  };
+  bool apply = false, undo = false;
+  apply_line(pending, "Make every number typed below, in every mode, and save your profile.", &apply, &undo);
+  if (undo)
+    for (auto& m : g_extra_edit)
+      for (ExtraEdit& e : m) e.typing = false;
+  if (apply) {
+    std::vector<records::ExtraSet> sets;
+    for (int i = 0; i < v.extras_n; ++i) {
+      const records::ExtraMode& m = v.extras[i];
+      for (int k = 0; k < m.n; ++k) {
+        const ExtraEdit& e = g_extra_edit[m.mode % records::kExtrasModes][m.row[k].field % records::kExtrasRows];
+        const long long value = e.typing ? extra_typed(e, m.row[k]) : -1;
+        if (value >= 0) sets.push_back(set_of(m, m.row[k], value));
+      }
+    }
+    if (!sets.empty()) records::set_extras(sets.data(), static_cast<int>(sets.size()));
+  }
+  ImGui::SameLine();
+  ImGui::TextDisabled("(?)");
+  item_help("The numbers the EXTRAS page shows for each extra mode, as the game keeps them: type one (a time as "
+            "hours:minutes:seconds) and Apply - the page shows it at once. Each is held at the most the game itself "
+            "counts (a high score at a match's most). Your profile is saved after each change.");
+  if (ImGui::BeginTabBar("modes")) {
+    for (int i = 0; i < v.extras_n; ++i) {
+      const records::ExtraMode& m = v.extras[i];
+      const char* name = records_text::record_label(m.msg);
+      char title[64], tab[96];
+      title_case(name ? name : "?", title, sizeof(title));
+      std::snprintf(tab, sizeof(tab), "%s###mode%d", title, m.mode);
+      if (ImGui::BeginTabItem(tab, nullptr, follow && m.mode == g_extra_tab ? ImGuiTabItemFlags_SetSelected : 0)) {
+        if (!follow) g_extra_tab = m.mode;
+        ImGui::EndTabItem();
+      }
+    }
+    ImGui::EndTabBar();
+  }
+  const records::ExtraMode* shown = nullptr;
+  for (int i = 0; i < v.extras_n; ++i)
+    if (v.extras[i].mode == g_extra_tab) shown = &v.extras[i];
+  if (!shown) return;
+  const records::ExtraMode& m = *shown;
+  if (ImGui::BeginChild("extras", ImVec2(0, -footer(0)), ImGuiChildFlags_Borders)) {
+    if (ImGui::BeginTable("numbers", 4, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+      ImGui::TableSetupColumn("number", ImGuiTableColumnFlags_WidthStretch);
+      ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthFixed, scaled(110));
+      ImGui::TableSetupColumn("most", ImGuiTableColumnFlags_WidthFixed, scaled(170));
+      ImGui::TableSetupColumn("do", ImGuiTableColumnFlags_WidthFixed, scaled(96));
+      for (int k = 0; k < m.n; ++k) {
+        const records::ExtraRow& r = m.row[k];
+        ExtraEdit& e = g_extra_edit[m.mode % records::kExtrasModes][r.field % records::kExtrasRows];
+        const char* label = records_text::record_label(r.msg);
+        ImGui::PushID(m.mode * 64 + r.field);
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::AlignTextToFramePadding();
+        if (label) ImGui::TextUnformatted(label);
+        else ImGui::Text("(message %u)", r.msg);
+        ImGui::TableNextColumn();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        const bool orange = e.typing;
+        if (orange) ImGui::PushStyleColor(ImGuiCol_Text, kOrange);
+        if (r.time) {
+          if (ImGui::InputText("##t", e.text, sizeof(e.text),
+                               ImGuiInputTextFlags_CallbackCharFilter | ImGuiInputTextFlags_AutoSelectAll, time_chars))
+            e.typing = true;
+        } else {
+          if (ImGui::InputInt("##n", &e.v, 0, 0)) e.typing = true;
+          if (e.v < 0) e.v = 0;
+          if (static_cast<uint32_t>(e.v) > r.most) e.v = static_cast<int>(r.most);
+        }
+        if (orange) ImGui::PopStyleColor();
+        ImGui::TableNextColumn();
+        char most[24];
+        if (r.time) hms_whole(r.most, most, sizeof(most));
+        else thousands(r.most, most, sizeof(most));
+        ImGui::TextDisabled("at most %s", most);
+        ImGui::TableNextColumn();
+        if (e.typing) {
+          const long long value = extra_typed(e, r);
+          ImGui::BeginDisabled(value < 0);
+          if (ImGui::SmallButton("Apply")) {
+            const records::ExtraSet x = set_of(m, r, value);
+            records::set_extras(&x, 1);
+          }
+          ImGui::EndDisabled();
+          ImGui::SameLine();
+          if (ImGui::SmallButton("Undo")) e.typing = false;
+        }
+        ImGui::PopID();
+      }
+      ImGui::EndTable();
+    }
+  }
+  ImGui::EndChild();
+}
+
 void draw_records(records::Screen screen) {
   const records::View v = records::view();
   if (!v.known || v.screen != screen) return;
@@ -2200,6 +2419,18 @@ void draw_records(records::Screen screen) {
     case records::Screen::kMercenaries:
       if (begin_records_window(v.merc_no_mercy ? kNoMercyWindow : kMercWindow, 720)) {
         draw_merc(v);
+        end_records_window(v);
+      }
+      break;
+    case records::Screen::kProfile:
+      if (begin_records_window(kProfileWindow, 560, 220)) {
+        draw_profile(v);
+        end_records_window(v);
+      }
+      break;
+    case records::Screen::kExtras:
+      if (begin_records_window(kExtrasWindow, 760, 380)) {
+        draw_extras(v);
         end_records_window(v);
       }
       break;

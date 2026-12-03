@@ -4,7 +4,7 @@ All offline, under Wine, in a scratch prefix (`WINEPREFIX=<scratchpad>/wpfx`, `e
 `WINEDEBUG=-all`), never the user's; `wineserver -k` afterwards. Build lines are in each test's header. The zsh of the
 Bash tool does not split an unquoted `$VAR` holding a command: write each command out.
 
-## tests/test_discover.cpp - the discovery and the cheats over BH6.exe itself (571 checks, 2026-11-15)
+## tests/test_discover.cpp - the discovery and the cheats over BH6.exe itself (603 checks, 2026-11-16)
 
 `ghidra_proj/BH6.records.exe` (tools/map_image.py, then tools/init_records.py) is copied to 0x401000.. inside the
 test's own image (a section reserved there by a linker script; the test's code above 0x1900000), made executable, and
@@ -290,10 +290,33 @@ the mod's real `mt.cpp`, `units.cpp`, `game.cpp` and `cheats.cpp` run over it.
   update cut off): 8 rows, its window (No Mercy's stages from bit 10); Helena, Chris' Costume 2 and Piers' Costume 3
   unlocked: its copy, rows and lists byte for byte as the game's own start makes them now (10 rows), the cursor kept on
   its row and Chris' costume cursor on his Costume 1, files 65 and 73; Piers' only costume locked: his row gone, the
-  cursor held to the rows; closing none; in a game never; destroyed through the hook: none at once;
+  cursor held to the rows; closing none; in a game never; destroyed through the hook: none at once. 2026-11-16 (a
+  user's May 2013 build missed the one long pattern): the characters from No Mercy's character table - the 13 the
+  select's own tables hold, each costume's bit - and its start's fill understood (exe+0x6100D6); the fill in three
+  pieces (the characters' loop after 7 bytes of padding, the costumes' after 4); the fill laid out again in a buffer
+  as another build may (7/4, 3/0, 0/15 bytes of padding, the jumps between the pieces made again) read the same each
+  time, 20 bytes (past an alignment's 15) and a loop jump landing elsewhere not read; with the fill not understood,
+  Ada's Costume 2 unlocked in the profile (saved) with the screen's lists left as they were and the note saying so,
+  then locked again with it understood - the lists as the game's own start makes them;
+- the profile and extras windows (records.cpp, `docs/records.md` "The play time", "The extras"; 2026-11-16): the
+  PROFILES profile view (view 0: the screen's copy +0x240 of the profile's +0x990, its label 0x8BB; the play time's
+  add 0xE438F0, at most 35,999,999, the minutes in title counter 3 at +0x248); the EXTRAS page (page 4: the screen's
+  list +0xAAC, how many +0xAA8, the one shown +0xAA4; 7 modes, their names exe+0x135DE54, the number draw); every
+  mode's rows (block, label, field, a time or a count, the most: 9,999,999, a time 35,999,999, the Mercenaries' high
+  score 9,999,999, No Mercy's 99,999,999) and the 46 adds read; the labels from the game's texts (from 0xB00 the
+  update file's); view 0 the profile window, view 2 none, page 4 the extras window; the play time (0:16:40 read as the
+  profile holds it), asked with another page up dropped, 1:02:03 set - the profile, its minutes (62) and the screen's
+  copy - and saved, then the game's own add (61.5 s) going on from it to 1:03:04 with its minutes 63; past the most
+  held at 35,999,999 (599,999 minutes), the game's add holding it there; the same again: nothing, no save; the extras
+  window over the page's list of seven, the Mercenaries shown, every number read as the profile holds it with its
+  label and most, the cursor moved to Siege followed; six set (the Mercenaries' Times Played, its High Score held at
+  9,999,999, No Mercy's 50,000,000, Siege's time 3:00:00, Onslaught's Enemies Sent, Survivors' Times Played), a row and
+  a mode past the page's refused, the view reading them back, saved; then the game's own adds (one more, n more held
+  at its most, none below 0, a time) going on from them; a time past its most held; a list of three: three tabs; a
+  mode not listed refused (no save);
 - unload: the game's subtract-health back in the vtables.
 
-## tests/test_panel.cpp - the panel and the records windows, headless (147 checks, 2026-11-15)
+## tests/test_panel.cpp - the panel and the records windows, headless (169 checks, 2026-11-16)
 
 The real `overlay.cpp` with ImGui's test-engine hooks (each widget's label and place), driven by clicks; `shots`
 writes a picture of each step. ImGui is built with its own asserts (not the mod's logged checks,
@@ -357,7 +380,18 @@ writes a picture of each step. ImGui is built with its own asserts (not the mod'
   fixed (nothing asked); a closed stage's tick opens it, an open one's closes it, Leon's Costume 2 unlocked, Helena's
   Costume 1 locked again, each shown as clicked until the game says so; Leon's All his two locked; Unlock every
   costume the 14 (each Costumes 2 and 3); Open every stage the 4; No Mercy's ticks its own bits (its Liquid Fire 17);
-  F7 hides it and shows it again; the screen closed: nothing drawn.
+  F7 hides it and shows it again; the screen closed: nothing drawn;
+- the profile window (a made-up view: Total Time Played 12:34:56): its window and never the cheat panel, the game's
+  label; Set with nothing typed asks nothing; a time typed as a player types it (the field clicked - its text
+  selected - and 100:00:00 typed over it), Set asks 360,000 s, the field following the profile once applied; a time
+  past the most asks the most (35,999,999); one that is no time (1:75) asks nothing, Undo lets it go; F7 hides it and
+  shows it again;
+- the extras window (a made-up view: the seven modes, the Mercenaries shown): a tab a mode with the game's names, on
+  the one shown; four counts and a time (1:02:03) for it; a count typed (7) with its Apply and Undo, Apply asking the
+  mode's first number, the field following the profile once applied; the High Score typed past its most held at
+  9,999,999 as it is typed; a time (2:00:00) and that score asked together by Apply all; the page's cursor moved to
+  Siege, the tab following; No Mercy's tab clicked, its High Score (most 99,999,999) asked at 50,000,000; F7 hides it
+  and shows it again; the Records screen closed: nothing drawn.
 
 ## tests/test_boot.cpp - the DLL as the game loads it (18 checks, 2026-11-06)
 

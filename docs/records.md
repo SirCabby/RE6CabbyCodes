@@ -1,4 +1,4 @@
-# The records: chapters, medals, weapons, enemies, emblems, titles, the skills, the Mercenaries' unlocks (the windows beside the Records, Dog Tag, skill and Mercenaries select screens)
+# The records: chapters, the play time, medals, weapons, enemies, the extras, emblems, titles, the skills, the Mercenaries' unlocks (the windows beside the Records, Dog Tag, skill and Mercenaries select screens)
 
 Addresses are Steam build 10112070's; `src/records.cpp` finds every one by the signatures in `src/sigs.h` (the
 "records windows" and "skills window" groups and the `RE6CC_*` patterns checked at the call targets they lead to).
@@ -62,6 +62,65 @@ The texts come from `tools/gen_records.py` (`src/records_text.h`).
   the grid 0x9E4310, a row a character, a column a difficulty, five chapter marks each - 2 rescued, 3 saved, 4
   distances). The screen's step is uIdCBase's byte +0x38 (0-1 opening, 2 up, 0x5A-0x5C closing).
 
+## The play time (the Records screen's PROFILES profile view) - traced 2026-11-16
+
+- PROFILES' view 0 (its draw 0x9E5CA0; RE6CC_RECORD_PROFILES' case): three rows, each a label (mes_system, through the
+  screens' message draw 0x975DF0) and the screen's own copy of a number - "Serpent Emblems Found" (0x8B8: +0x234,
+  drawn "%d/%d" of 80), "Skill Points Earned" (0x8B9: +0x238), "Total Time Played" (0x8BB: +0x240, cut into hours,
+  minutes and seconds and drawn "%d:%02d:%02d", 0x461950). The screen's constructor (0x9E5430) makes the copies once:
+  +0x234 cSystemInfo's serpent count (0xE43840), +0x238 cSystemInfo +0x984, +0x240 cSystemInfo +0x990
+  (RE6CC_RECORD_PLAY_COPY, just before kSigRecordGridFill) - so a change shows on the view only once the copy is
+  written too. The left list's other views: 1 Completed (the grid), 2 Times Rescued (+0x2FC: cSystemInfo +0x998 ...), 3
+  Times Saved from Dying (+0x30C), 4 Distance Covered.
+- **Total Time Played**: cSystemInfo +0x990, whole seconds (a dword), its fraction +0x98C (a float). sInfoMan's
+  0x563700, each frame of play (not in the menus), hands the frame's time to cSystemInfo's add (0xE438F0,
+  kSigPlayTimeAdd; thiscall (seconds), ret 4) and then to the mode's own time add (Agent Hunt's 0xE44580 ... - "The
+  extras"): the fraction plus the time, its whole seconds onto +0x990 held at 35,999,999 (9999:59:59), the rest kept;
+  then the minutes (`mul 0x88888889; shr edx, 5`: the seconds / 60) into +0x248 - title counter 3, the play-time
+  titles' (Newbie 300, Been Around the Block 900, Expert 3000, Hardcore Player 6000: 5, 15, 50 and 100 hours).
+- The title check runs only at the Dog Tag screen's start (0x986473: the recount 0x56E220, which calls the check
+  0x568A60 twice): a counter at a title's goal gives the title the next time that screen opens.
+- Another reader: 0x54EF62 copies the serpent count, +0x998, +0x9A8, +0x984 and the play time into a block of its own
+  ([I] the online dog tag's).
+
+## The extras (the Records screen's EXTRAS page) - traced 2026-11-16
+
+- The page (page 4 of uIdRecord00's frame, 0x9E7FE0; kSigRecordPages' case +72, RE6CC_RECORD_EXTRAS): its list's
+  draw (0x9E6B30) draws the modes the screen lists - +0xAAC a dword each (the mode), how many +0xAA8, the one shown
+  +0xAA4 (the cursor) - each by its name from the table 0x175DE54 (a word each: mes_system 0x8E4 AGENT HUNT, 0x8E5 THE
+  MERCENARIES, 0x8EA THE MERCENARIES NO MERCY, 0x8E6 SURVIVORS, 0x8E7 ONSLAUGHT, 0x8E8 PREDATOR, 0x8E9 SIEGE); then the
+  shown mode's draw (a jump table of 7: 0x9E6C90, 0x9E6EE0, 0x9E7130, 0x9E7380, 0x9E76D0, 0x9E7920, 0x9E7BC0). The
+  constructor (0x9E5430) lists modes 0-2 always and 3-6 each while its DLC is there (0x599810(0xB ... 0xE, 0)).
+- A mode's draw: its block of the profile in use (`mov ecx, [eax+0x20]; imul ecx, ecx, 0xFDD8; lea edi,
+  [ecx+eax+block]`, RE6CC_EXTRAS_PROFILE/BLOCK), then a row each - the label pushed last (`push x; push message; mov
+  ecx, esi`, RE6CC_DRAW_LABEL) for the message draw, the number read at once (`mov reg, [edi+d]`), drawn by the
+  number draw (0x976830) or cut into hours, minutes and seconds (RE6CC_DRAW_TIME, 0x461950). The mod reads every row
+  out of the draws (records.cpp `draw_rows`; the profile view's the same way).
+- The numbers (cSystemInfo; each block lies just before the mode's medals, "The medals"):
+
+  | mode | block | the page's rows (label: field) |
+  |---|---|---|
+  | 0 Agent Hunt | +0x2078 | Times Played +0x2078, Total Time Played +0x2080, Agents Killed +0x2088, Creature Invasions +0x208C, Creature Kills +0x2090 |
+  | 1 The Mercenaries | +0x20D0 | Times Played +0x20D0, Total Time Played +0x20D8, High Score +0x20DC, Creature Kills +0x20E0, Hidden Bosses Encountered +0x20E4 |
+  | 2 No Mercy | +0x2398 | Times Played +0x2398, Total Time Played +0x23A0, High Score +0x23A4, Creature Kills +0x23A8, Hidden Bosses Encountered +0x23AC |
+  | 3 Survivors | +0x2260 | Times Played +0x2260, Total Time Played +0x2268, Wins (TEAM MATCH) +0x226C, Came in 1st (DEATH MATCH) +0x2270, Times MVP Awarded +0x2274, Agents Killed +0x2278, Times Defeated +0x227C, Times Resurrected +0x2280 |
+  | 4 Onslaught | +0x2208 | Times Played +0x2208, Total Time Played +0x2210, Wins +0x2214, Enemies Sent +0x2224, Enemies from opponent +0x2228 |
+  | 5 Predator | +0x22E8 | Times Played +0x22E8, Total Time Played +0x22F0, Came in 1st +0x22F4, Agents Killed +0x22FC, Times Ustanak Defeated +0x2300, Times Defeated +0x2304 |
+  | 6 Siege | +0x233C | Times Played +0x233C, Total Time Played +0x2344, Wins +0x2348, Agents Killed +0x2350, Creature Kills +0x2354, BSAA agents defeated +0x2358, BSAA agents rescued +0x235C, Times Defeated +0x2360 |
+
+- The labels: mes_system's below 0xB00. A message past 0xAFF the message draw (0x975BD0) takes from message file 0x13
+  - the game's update file, `nativePC/update/mes_update_<lang>.gmd` (a GMD of its own, the 20th of the exe's message
+  paths "update\mes_update"), less 0xB00: 3291-3297 the DLC modes' "Wins (TEAM MATCH)", "Came in 1st (DEATH MATCH)",
+  "Enemies Sent", "Enemies from opponent", "Came in 1st", "BSAA agents defeated", "BSAA agents rescued"; 3298 the medal
+  page's "SURVIVORS (Team Match)" (`tools/gen_records.py`).
+- Each number's add (cSystemInfo's methods, 0xE44560-0xE45920; the mod reads them all: 46): one more (`inc`, held at
+  9,999,999 - 32 of them), n more (held at 9,999,999: Onslaught's Enemies Sent and from opponent), n more and none
+  below 0 (each DLC mode's Times Played), a time (the fraction 4 bytes before, held at 35,999,999 - the play time's
+  shape: 8). The high scores have none: the match end (0x55AFD0; No Mercy's 0x55B410) keeps the best of its records'
+  scores (0x55B342, `cmp [best], score; jae`), a score at most the match's cap (the Mercenaries' 9,999,999, No Mercy's
+  99,999,999: `docs/modes.md`).
+- The page reads the profile each frame: a change shows at once.
+
 ## The medals (the Records screen's MEDALS)
 
 - A byte each (the times earned, at most 99), in nine categories; 2 in a category's table marks a number that is no
@@ -82,8 +141,9 @@ The texts come from `tools/gen_records.py` (`src/records_text.h`).
   | 8 | SIEGE | +0x2364 | 50 | 0x1796EF4 | 3550 + n |
 
   Categories 4 and 5 share one get (0xE44FE0, (list, medal)). The label table (0x175DE34) gives category 5 message
-  3298, which mes_system has no text for: the window uses 2304 ("SURVIVORS (TEAM BATTLE)"). The page reads the counts
-  live: a change shows at once.
+  3298, which mes_system has no text for: the window uses 2304 ("SURVIVORS (TEAM BATTLE)"). (2026-11-16: the game
+  takes a message past 0xAFF from its update file instead - "SURVIVORS (Team Match)", "The extras" below.) The page
+  reads the counts live: a change shows at once.
 
 ## The emblems and the achievements (the Dog Tag screen's EMBLEM list)
 
@@ -306,6 +366,18 @@ The texts come from `tools/gen_records.py` (`src/records_text.h`).
   played. The save before it: `~/RE6-save-backups/2026-11-15_before-merc-s-ranks/`.
 - Both screens close through step 0x5A, and neither saves: the Mercenaries' play-type menu (uIdStartUp30) saves as it
   closes (0x9756C0), and a mode's start takes the profile back from its saved copy - so the window saves at once.
+- **Another build** (2026-11-16): a user's log from the May 2013 build (BH6.exe's PE timestamp 51960399; this doc's
+  build is 5A543B8A, January 2018) found every signature but kSigMercCharFill ("0 match(es)"), and so no Mercenaries
+  window. This build's character select's start first sets a byte of its own (+0x318, the 0x320-byte class's last
+  field: sGameMan's 0x5510A0 or 0x54E1E0) - [I] a later build's addition, which moves the code after it and the
+  alignment padding before the start's two loops, which the one pattern spelled out (`8D A4 24 00 00 00 00`, `8D 64
+  24 00`). Now the start's fill is read in three pieces (kSigMercCharFill, then RE6CC_MERC_CHAR_LOOP and
+  RE6CC_MERC_CHAR_COSTUMES, each where the piece before ends or past up to 15 bytes of padding), tied by the loops'
+  own jumps (the fill's `jmp` 4 bytes into the loop, the loop's `jbe` past the costumes, the costumes' `jl` and the
+  characters' `jb` back); the window's characters come from No Mercy's character table (a record a bit: +2 its
+  character, +3 its costume - the select's own tables checked against it when the start is understood). Not
+  understood: the window still changes the profile, and the character select shows a change the next time it opens
+  (its constructor copies the getter) - the window and its note say so. Unseen with that build.
 
 ## What the mod does (records.cpp)
 
@@ -375,6 +447,18 @@ The texts come from `tools/gen_records.py` (`src/records_text.h`).
   masks), the tables, the screens' fields (kSigMerc*), the files from the awards' own pushes and the events' table.
   Logged: `records: the Mercenaries' unlocks: ...` at the start, `the stage select ...: step N, mode 0x1E` as the
   screens change, each change's count.
+- The play time (2026-11-16, the user: "Add imgui windows for the records -> profile screen where the play time is to
+  allow for changing playtime"). Beside PROFILES' profile view: Total Time Played typed as h:mm:ss (or m:ss, or
+  seconds), held at the add's most (35,999,999: 9999:59:59), written as the game's add leaves it - the seconds and the
+  minutes in their title counter (the fraction left) - and into the screen's copy, so the view shows it at once.
+  Raised past a play-time title's goal, the Dog Tag screen awards that title the next time it opens; lowered, the
+  titles held stay held. The other two rows of the view (serpent emblems, skill points earned) are not offered.
+- The extras (2026-11-16, the user: "add an imgui page for the records -> extras screen to adjust values on that
+  page"). Beside the EXTRAS page: a tab for each mode the page lists (its names the game's), following the one it
+  shows; every number the mode's draw shows, a count or a time (h:mm:ss), held at its own add's most - a high score
+  (no add) at the match's cap, the mode told by the medals its block lies before (category 2 the Mercenaries', 3 No
+  Mercy's). A change only for a mode the page lists. All read out of the game's code: the draws' rows (labels, fields,
+  kinds) and the adds (records.cpp `scan_adds`).
 - After each Apply (not the skills): the menus' own save steps above, run by the tick (a busy storage: committed, not
   written - the game's next save writes it).
 - Game calls: the achievement (0x562DD0) and the save's steps (0xE43150, 0x5687F0, 0xD702A0, 0x599770, 0x53F9E0,
@@ -389,4 +473,7 @@ The texts come from `tools/gen_records.py` (`src/records_text.h`).
   of a change to the saved inventories alone; the enemies window at the ENEMIES page, a row named at once, saved; the
   Mercenaries window at the stage select and the character select (both modes), a stage opened there pickable at once,
   a costume unlocked there offered at once (and in a match: its model), the rows' refill with the cursor on its row,
-  the Collection files showing in the Collection, the save.]
+  the Collection files showing in the Collection, the save; the window with the May 2013 build; the profile window at
+  PROFILES' profile view, a time set showing there at once, the play-time titles at the Dog Tag screen's next opening,
+  the save; the extras window at the EXTRAS page, its tab following the page, a number set showing at once, the
+  save.]

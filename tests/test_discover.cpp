@@ -3230,7 +3230,9 @@ int main(int argc, char** argv) {
     rec.field<uint32_t>(rl.view) = 1;
     check(screen() == records::Screen::kChapters, "PROFILES' Completed view: the chapters window");
     rec.field<uint32_t>(rl.view) = 0;
-    check(screen() == records::Screen::kNone, "PROFILES' other view: none");
+    check(screen() == records::Screen::kProfile, "PROFILES' profile view: the profile window");
+    rec.field<uint32_t>(rl.view) = 2;
+    check(screen() == records::Screen::kNone, "PROFILES' other view (Times Rescued): none");
     rec.field<uint32_t>(rl.page) = 3;
     check(screen() == records::Screen::kMedals, "the MEDALS page: the medals window");
     rec.field<uint8_t>(rl.step) = records::kStepClosing;
@@ -3722,6 +3724,191 @@ int main(int argc, char** argv) {
       check(screen() == records::Screen::kNone, "the Records screen closing: no window");
     }
 
+    // The profile window and the extras window: the Records screen's PROFILES profile view (view 0) and its EXTRAS
+    // page (page 4). The game's own adds run in the copy over the profile in use (1) after the mod's changes - the
+    // play time's (its minutes with it) and the modes' (one more, n more, none below 0, a time) - each going on from
+    // what the mod set and holding its own most.
+    {
+      const records::ProfileLay& pl = records::P;
+      const records::ExtrasLay& xl = records::X;
+      check(records::g_profile && pl.view == 0 && pl.copy == 0x240 && pl.msg == 0x8BB && pl.time == 0x990 &&
+                pl.most == 35999999 && pl.minutes == 0x248 && pl.counter == 3 && pl.magic == 0x88888889 &&
+                pl.shift == 5 && pl.add == 0xE438F0,
+            "the PROFILES profile view (view 0): Total Time Played (message 0x8BB) drawn from the screen's copy +0x240 "
+            "(its constructor's), the profile's +0x990 in whole seconds, at most 35,999,999 (9999:59:59); its add "
+            "exe+0xA438F0 keeps the minutes in title counter 3 (+0x248)");
+      check(records::g_extras && rl.extras_page == 4 && xl.cursor == 0xAA4 && xl.count == 0xAA8 && xl.list == 0xAAC &&
+                xl.names == 0x175DE54 && xl.nmodes == 7 && xl.number == 0x976830,
+            "the EXTRAS page (page 4): the screen's list of modes +0xAAC (how many +0xAA8, the one shown +0xAA4), 7 "
+            "modes and their names exe+0x135DE54; the screens' number draw exe+0x576830");
+      struct Want {
+        uint16_t msg;
+        uint32_t off;
+        bool time;
+        uint32_t most;
+      };
+      const uint32_t kCount = 9999999, kTime = 35999999;
+      const Want want[7][8] = {
+          {{0x8ED, 0x2078, false, kCount}, {0x8EE, 0x2080, true, kTime}, {0x8EF, 0x2088, false, kCount},
+           {0x8F0, 0x208C, false, kCount}, {0x8F1, 0x2090, false, kCount}},
+          {{0x8ED, 0x20D0, false, kCount}, {0x8EE, 0x20D8, true, kTime}, {0x8F2, 0x20DC, false, 9999999},
+           {0x8F1, 0x20E0, false, kCount}, {0x8F3, 0x20E4, false, kCount}},
+          {{0x8ED, 0x2398, false, kCount}, {0x8EE, 0x23A0, true, kTime}, {0x8F2, 0x23A4, false, 99999999},
+           {0x8F1, 0x23A8, false, kCount}, {0x8F3, 0x23AC, false, kCount}},
+          {{0x8ED, 0x2260, false, kCount}, {0x8EE, 0x2268, true, kTime}, {0xCDB, 0x226C, false, kCount},
+           {0xCDC, 0x2270, false, kCount}, {0x8F5, 0x2274, false, kCount}, {0x8EF, 0x2278, false, kCount},
+           {0x8F6, 0x227C, false, kCount}, {0x8F7, 0x2280, false, kCount}},
+          {{0x8ED, 0x2208, false, kCount}, {0x8EE, 0x2210, true, kTime}, {0x8F4, 0x2214, false, kCount},
+           {0xCDD, 0x2224, false, kCount}, {0xCDE, 0x2228, false, kCount}},
+          {{0x8ED, 0x22E8, false, kCount}, {0x8EE, 0x22F0, true, kTime}, {0xCDF, 0x22F4, false, kCount},
+           {0x8EF, 0x22FC, false, kCount}, {0x8FC, 0x2300, false, kCount}, {0x8F6, 0x2304, false, kCount}},
+          {{0x8ED, 0x233C, false, kCount}, {0x8EE, 0x2344, true, kTime}, {0x8F4, 0x2348, false, kCount},
+           {0x8EF, 0x2350, false, kCount}, {0x8F1, 0x2354, false, kCount}, {0xCE0, 0x2358, false, kCount},
+           {0xCE1, 0x235C, false, kCount}, {0x8F6, 0x2360, false, kCount}}};
+      const int want_n[7] = {5, 5, 5, 8, 5, 6, 8};
+      const uint32_t want_block[7] = {0x2078, 0x20D0, 0x2398, 0x2260, 0x2208, 0x22E8, 0x233C};
+      bool modes = true;
+      for (int m = 0; m < 7 && modes; ++m) {
+        modes = xl.mode[m].block == want_block[m] && xl.mode[m].n == want_n[m];
+        for (int i = 0; i < want_n[m] && modes; ++i) {
+          const records::ExtraField& f = xl.mode[m].f[i];
+          modes = f.msg == want[m][i].msg && f.off == want[m][i].off && f.time == want[m][i].time &&
+                  f.most == want[m][i].most;
+        }
+      }
+      check(modes && records::g_adds.size() == 46,
+            "each mode's numbers as its draw shows them - Agent Hunt +0x2078 (5), the Mercenaries +0x20D0 (5), No Mercy "
+            "+0x2398 (5), Survivors +0x2260 (8), Onslaught +0x2208 (5), Predator +0x22E8 (6), Siege +0x233C (8): the "
+            "label, the field, a time or a count; each at its own add's most (9,999,999; a time 35,999,999), the "
+            "Mercenaries' high score at the match's 9,999,999 and No Mercy's at 99,999,999 (no add: the match end's "
+            "best); 46 adds read (32 one more, 2 n more, 4 none below 0, 8 times)");
+      auto label_is = [](int msg, const char* text) {
+        const char* l = records_text::record_label(msg);
+        return l && !std::strcmp(l, text);
+      };
+      check(label_is(0x8BB, "Total Time Played") && label_is(0x8E5, "THE MERCENARIES") &&
+                label_is(0x8EA, "THE MERCENARIES NO MERCY") && label_is(0x8F2, "High Score") &&
+                label_is(0xCDB, "Wins (TEAM MATCH)") && label_is(0xCE1, "BSAA agents rescued") &&
+                records_text::record_label(0x8B6) == nullptr,
+            "the labels the game draws, from its texts (from 0xB00 the update file's: \"Wins (TEAM MATCH)\" ...)");
+
+      // The screens.
+      rec.field<uint8_t>(rl.step) = 2;
+      rec.field<uint32_t>(rl.page) = 0;
+      rec.field<uint32_t>(rl.view) = 0;
+      check(screen() == records::Screen::kProfile, "PROFILES' profile view: the profile window");
+      rec.field<uint32_t>(rl.page) = 4;
+      check(screen() == records::Screen::kExtras, "the EXTRAS page: the extras window");
+
+      // The play time, through the game's own add (thiscall (seconds), on the profile).
+      using TimeAdd = void(__thiscall*)(void*, float);
+      using CountInc = void(__thiscall*)(void*);
+      using CountAdd = void(__thiscall*)(void*, int);
+      const auto play_add = reinterpret_cast<TimeAdd>(0xE438F0);
+      auto u32p = [&](uint32_t off) -> uint32_t& { return *reinterpret_cast<uint32_t*>(prof + off); };
+      u32p(0x990) = 1000;
+      u32p(0x248) = 16;
+      *reinterpret_cast<float*>(prof + 0x98C) = 0;
+      rec.field<uint32_t>(0x240) = 1000;  // the screen's copy, as its constructor made it
+      rec.field<uint32_t>(rl.page) = 0;
+      check(screen() == records::Screen::kProfile && records::view().play_time == 1000 &&
+                records::view().play_time_most == 35999999 && records::view().play_time_msg == 0x8BB,
+            "the profile window: Total Time Played as the profile holds it (0:16:40), its most and label");
+      rec.field<uint32_t>(rl.page) = 4;
+      records::set_play_time(5000);
+      records::tick(menus);
+      check(u32p(0x990) == 1000 && records::g_save == records::Save::kIdle,
+            "a play time asked with the EXTRAS page up: dropped (nothing written, no save)");
+      rec.field<uint32_t>(rl.page) = 0;
+      records::set_play_time(3723);
+      records::tick(menus);
+      check(u32p(0x990) == 3723 && u32p(0x248) == 62 && rec.field<uint32_t>(0x240) == 3723 &&
+                records::view().play_time == 3723 && std::strstr(records::view().note, "Total Time Played set to 1:02:03"),
+            "Total Time Played set to 1:02:03 - in the profile, its minutes (62) in title counter 3, and the screen's "
+            "copy (the view shows it at once)");
+      check(records::g_save != records::Save::kIdle && finish_save(), "... the profile saved");
+      play_add(pv, 61.5f);
+      check(u32p(0x990) == 3784 && u32p(0x248) == 63,
+            "the game's own add goes on from it: 61.5 s more is 1:03:04, its minutes 63 - as the mod's own");
+      records::set_play_time(40000000);
+      records::tick(menus);
+      check(u32p(0x990) == 35999999 && u32p(0x248) == 599999 && rec.field<uint32_t>(0x240) == 35999999 && finish_save(),
+            "a time past the most held at 9999:59:59 (35,999,999 s; 599,999 minutes)");
+      play_add(pv, 10.0f);
+      check(u32p(0x990) == 35999999, "... where the game's own add holds it too");
+      records::set_play_time(35999999);
+      records::tick(menus);
+      check(records::g_save == records::Save::kIdle && std::strstr(records::view().note, "Nothing to change"),
+            "the same time again: nothing to change, no save");
+      u32p(0x990) = u32p(0x248) = 0;
+
+      // The EXTRAS page's list as its constructor fills it with every mode there (the DLC's), the Mercenaries shown.
+      rec.field<uint32_t>(rl.page) = 4;
+      rec.field<uint32_t>(xl.count) = 7;
+      for (int m = 0; m < 7; ++m) rec.field<uint32_t>(xl.list + 4 * m) = static_cast<uint32_t>(m);
+      rec.field<uint32_t>(xl.cursor) = 1;
+      for (int m = 0; m < 7; ++m)
+        for (int i = 0; i < want_n[m]; ++i) u32p(want[m][i].off) = 100 * m + i;
+      check(screen() == records::Screen::kExtras, "the extras window");
+      records::View xv = records::view();
+      bool read = xv.extras_n == 7 && xv.extras_shown == 1;
+      for (int m = 0; m < xv.extras_n && read; ++m) {
+        const records::ExtraMode& em = xv.extras[m];
+        read = em.mode == m && em.n == want_n[m] && em.msg == mem::read<uint16_t>(0x175DE54 + 2 * m);
+        for (int i = 0; i < em.n && read; ++i)
+          read = em.row[i].field == i && em.row[i].msg == want[m][i].msg && em.row[i].value == 100u * m + i &&
+                 em.row[i].time == want[m][i].time && em.row[i].most == want[m][i].most;
+      }
+      check(read && label_is(xv.extras[1].msg, "THE MERCENARIES") && label_is(xv.extras[6].msg, "SIEGE"),
+            "the page's seven modes in its list's order, the Mercenaries shown (the page's cursor); each one's numbers "
+            "as the profile holds them, with their labels and mosts");
+      rec.field<uint32_t>(xl.cursor) = 6;
+      check(screen() == records::Screen::kExtras && records::view().extras_shown == 6,
+            "the page's cursor moved to Siege: the window follows");
+      const records::ExtraSet xs[] = {{1, 0, 123},       {1, 2, 12345678}, {2, 2, 50000000}, {6, 1, 10800},
+                                      {4, 3, 9999990},   {3, 0, 5},        {0, 9, 1},        {9, 0, 1}};
+      records::set_extras(xs, static_cast<int>(std::size(xs)));
+      records::tick(menus);
+      check(u32p(0x20D0) == 123 && u32p(0x20DC) == 9999999 && u32p(0x23A4) == 50000000 && u32p(0x2344) == 10800 &&
+                u32p(0x2224) == 9999990 && u32p(0x2260) == 5 && u32p(0x2078) == 0 &&
+                std::strstr(records::view().note, "6 number(s) set"),
+            "set: the Mercenaries' Times Played 123, its High Score held at 9,999,999 (asked 12,345,678), No Mercy's "
+            "50,000,000, Siege's time 3:00:00, Onslaught's Enemies Sent 9,999,990, Survivors' Times Played 5; a row and "
+            "a mode past the page's: nothing");
+      check(records::view().extras[1].row[0].value == 123 && records::view().extras[6].row[1].value == 10800,
+            "the view reads them back (the page reads the profile each frame: shown at once)");
+      check(records::g_save != records::Save::kIdle && finish_save(), "... the profile saved");
+      reinterpret_cast<CountInc>(0xE448E0)(pv);                 // the Mercenaries' Times Played, one more
+      reinterpret_cast<CountAdd>(0xE44E50)(pv, 20);             // Onslaught's Enemies Sent, 20 more
+      reinterpret_cast<CountAdd>(0xE45150)(pv, -10);            // Survivors' Times Played, 10 fewer
+      reinterpret_cast<TimeAdd>(0xE457D0)(pv, 30.0f);           // Siege's time, 30 s more
+      check(u32p(0x20D0) == 124 && u32p(0x2224) == 9999999 && u32p(0x2260) == 0 && u32p(0x2344) == 10830,
+            "the game's own adds go on from what was set: 124, Enemies Sent held at its 9,999,999, Survivors' none "
+            "below 0, Siege's time 3:00:30");
+      const records::ExtraSet over = {6, 1, 40000000};
+      records::set_extras(&over, 1);
+      records::tick(menus);
+      check(u32p(0x2344) == 35999999 && finish_save(), "a time past its most held at 35,999,999");
+      // The list without the DLC's modes (its constructor's when they are not there): three.
+      rec.field<uint32_t>(xl.count) = 3;
+      rec.field<uint32_t>(xl.cursor) = 2;
+      xv = records::view();
+      check(screen() == records::Screen::kExtras && records::view().extras_n == 3 && records::view().extras_shown == 2 &&
+                records::view().extras[2].mode == 2,
+            "a list of three (Agent Hunt, the Mercenaries, No Mercy): three tabs, No Mercy shown");
+      const records::ExtraSet gone = {5, 0, 7};  // Predator's: not on the page now
+      records::set_extras(&gone, 1);
+      records::tick(menus);
+      check(u32p(0x22E8) == 500 && records::g_save == records::Save::kIdle,
+            "a number of Predator's (not listed now) asked: not made, no save");
+      for (int m = 0; m < 7; ++m)
+        for (int i = 0; i < want_n[m]; ++i) u32p(want[m][i].off) = 0;
+      finish_save();
+      rec.field<uint32_t>(rl.page) = 3;
+      rec.field<uint8_t>(rl.step) = records::kStepClosing;
+      check(screen() == records::Screen::kNone, "the Records screen closing: no window");
+    }
+
     // The skills window: the skill screen (uIdSkillSet10) as a unit after the Dog Tag screen, its list filled by the
     // game's own fill (its start's and each purchase's) over the profile in use (1) - which asks the game's own "can
     // be bought" test and the counts it reads, all run in the copy.
@@ -3986,6 +4173,61 @@ int main(int argc, char** argv) {
       check(!std::memcmp(ml.file, expect, sizeof(expect)),
             "the Collection files with the costumes: Costume 1's from the match end's seven awards (Leon 0x38 ... "
             "Ada 0x37), Costumes 2 and 3's from the online event's table (62-75); none with the rest");
+      bool table_fams = ml.families == 13;
+      for (int f = 0; f < 13 && table_fams; ++f) {
+        table_fams = ml.fam_n[f] == (f < 7 ? 4 : 1);
+        for (int k = 0; k < ml.fam_n[f] && table_fams; ++k)
+          table_fams = ml.fam_bit[f][k] == (f < 7 ? 4 * f + k : 21 + f) &&
+                       static_cast<int8_t>(mem::read<uint8_t>(ml.fam_bits + 4 * f + k)) == ml.fam_bit[f][k];
+      }
+      check(table_fams && ml.cs_known && ml.cs_fill == 0xA100D6,
+            "the character select's characters from No Mercy's character table (a record a bit: its character, its "
+            "costume) - the 13 the select's own tables hold (Leon ... Ada four each, Carla, the Agent, No Mercy's "
+            "four); its start's fill understood (exe+0x6100D6)");
+
+      // The character select's start as another build may lay it out (2026-11-16: the May 2013 build's log, "0
+      // match(es)" for the one long pattern): its loops moved by other alignment padding, the jumps between them as a
+      // compiler makes them - read just the same; more padding than an alignment's 15 bytes: not read.
+      {
+        const uintptr_t a = ml.cs_fill, b = a + 131 + 7, c = b + 28 + 4;  // this build: 7 and 4 bytes of padding
+        check(mem::matches(b, mem::parse_pattern(RE6CC_MERC_CHAR_LOOP)) &&
+                  mem::matches(c, mem::parse_pattern(RE6CC_MERC_CHAR_COSTUMES)),
+              "the fill in three pieces: the characters' loop after 7 bytes of padding (exe+0x610160), the costumes' "
+              "after 4 (exe+0x610180)");
+        auto build = [&](int pad1, int pad2) {
+          std::vector<uint8_t> v(131 + pad1 + 28 + pad2 + 171, 0x90);
+          const int B = 131 + pad1, C = B + 28 + pad2;
+          std::memcpy(v.data(), reinterpret_cast<const void*>(a), 131);
+          std::memcpy(v.data() + B, reinterpret_cast<const void*>(b), 28);
+          std::memcpy(v.data() + C, reinterpret_cast<const void*>(c), 171);
+          v[130] = static_cast<uint8_t>(B + 4 - 131);           // the fill's jmp into the loop
+          v[B + 21] = static_cast<uint8_t>(C + 105 - (B + 22));  // the loop's jbe past a character's costumes
+          const int32_t back = B - (C + 159);                    // the characters' jb back to the loop
+          std::memcpy(v.data() + C + 155, &back, 4);
+          return v;
+        };
+        const records::MercLay was = records::M;
+        auto reads = [&](std::vector<uint8_t> v, bool* same) {
+          records::M.cs_known = false;
+          const bool ok = records::read_char_fill(reinterpret_cast<uintptr_t>(v.data()));
+          const records::MercLay got = records::M;
+          records::M = was;
+          *same = got.cs_mask == was.cs_mask && got.cs_rows == was.cs_rows && got.cs_cursor == was.cs_cursor &&
+                  got.cs_nrows == was.cs_nrows && got.cs_ccursor == was.cs_ccursor && got.cs_counts == was.cs_counts &&
+                  got.cs_lists == was.cs_lists && got.cs_list_size == was.cs_list_size && got.fam_bits == was.fam_bits &&
+                  got.fam_counts == was.fam_counts && got.fam_most == was.fam_most && got.fam_stride == was.fam_stride;
+          return ok;
+        };
+        bool same1 = false, same2 = false, same3 = false, same4 = false;
+        const bool r1 = reads(build(7, 4), &same1), r2 = reads(build(3, 0), &same2), r3 = reads(build(0, 15), &same3);
+        check(r1 && same1 && r2 && same2 && r3 && same3,
+              "laid out again - as here (7, 4), with 3 and no bytes of padding, with none and 15 - its fields read the "
+              "same each time");
+        std::vector<uint8_t> broken = build(3, 0);
+        broken[131 + 3 + 21] ^= 0x10;  // the loop's jbe off to elsewhere
+        check(!reads(build(20, 4), &same4) && !reads(broken, &same4) && ml.cs_known,
+              "20 bytes of padding (past an alignment's): not read; a loop whose jump lands elsewhere: not read");
+      }
 
       // The game's globals the screens and getters read: sGameMan (as its reset leaves its flag: 1) and sId.
       const mt::Class* gmc = mt::find("sGameMan");
@@ -4173,6 +4415,28 @@ int main(int argc, char** argv) {
       check(mem::read<uint8_t>(prof + rl.files + 65) == 1 && mem::read<uint8_t>(prof + rl.files + 73) == 1 &&
                 finish_save(),
             "their Collection files (65, 73) with them; saved");
+      // A build whose character select's start is not understood: the window still changes the profile; the screen's
+      // lists are left as its start filled them (its next opening fills them from the profile), and the note says so.
+      records::M.cs_known = false;
+      const std::vector<uint8_t> lists_was(chr.mem.begin() + ml.cs_mask,
+                                           chr.mem.begin() + ml.cs_lists + ml.cs_list_size * 13);
+      const records::MercSet ada2 = {false, 26, true};  // Ada's Costume 2
+      records::set_merc(&ada2, 1);
+      records::tick(menus);
+      check(((chars_of() >> 26) & 1) && std::equal(lists_was.begin(), lists_was.end(), chr.mem.begin() + ml.cs_mask) &&
+                !records::view().merc_char_refill &&
+                std::strstr(records::view().note, "the character select shows them the next time it opens") &&
+                finish_save(),
+            "its start not understood: Ada's Costume 2 unlocked in the profile (saved), the screen's lists as they "
+            "were, the note saying the screen shows it the next time it opens");
+      records::M.cs_known = true;
+      const records::MercSet ada2_off = {false, 26, false};
+      records::set_merc(&ada2_off, 1);
+      records::tick(menus);
+      made(chr_fresh);
+      check(!((chars_of() >> 26) & 1) && records::view().merc_char_refill &&
+                chr.field<int32_t>(ml.cs_nrows) == chr_fresh.field<int32_t>(ml.cs_nrows) && finish_save(),
+            "... locked again with its start understood: the lists filled again as the game's own start fills them");
       const records::MercSet lock_one = {false, 15, false};
       chr.field<int32_t>(ml.cs_cursor) = 9;  // the last row
       records::set_merc(&lock_one, 1);

@@ -1088,6 +1088,7 @@ Status status() {
 
 bool match_found() { return g_match_ok; }
 bool kills_found() { return g_kills_ok; }
+int score_cap(bool no_mercy) { return g_match_ok ? (no_mercy ? g_m.cap_no_mercy : g_m.cap) : 0; }
 
 int lethal(void* self, void* hit, int amount) {
   // Every hit on every enemy comes here (a campaign's too): nothing to look up while no hit of the mod's is waiting.

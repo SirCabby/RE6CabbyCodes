@@ -4,6 +4,40 @@
 
 Each report of the user's: its cause, its fix, the log lines to look for.
 
+### 2026-11-16 - the play time and the extras windows; no Mercenaries window on another build
+
+The user: "Add imgui windows for the records -> profile screen where the play time is to allow for changing
+playtime. Also add an imgui page for the records -> extras screen to adjust values on that page. Finally, a user
+reports that they don't see the imgui window when on the mercenaries screen that allows for the costume unlocks" -
+with that user's log (1.0.0, `D:\steamapps\...`, under Wine).
+- **The report's log**: `image: BH6.exe at 00400000 (built 51960399)` - the May 2013 build; this machine's (and every
+  address in `docs/`) is `5A543B8A`, January 2018 (code 0x10F707B bytes there, 0x110002B here). Every signature
+  matched there but one: `game: kSigMercCharFill: 0 match(es), expected 1`, then `records: understood - ... the
+  Mercenaries' unlocks no` and the screens hooked in 3 vtables (not 5) - so no window at either select. The pattern
+  (350 bytes of the character select's start) spelled out the alignment padding before the start's two loops; here
+  the start first sets a byte of its own (+0x318, the class's last field - [I] added by a later build), which moves
+  that padding. Fixed (`docs/records.md` "The Mercenaries' unlocks", "Another build"): three pieces, each found where
+  the one before ends or past up to 15 bytes of padding, tied by the loops' own jumps; and the window no longer needs
+  them - its characters come from the character table, and without the start understood a costume changed at the
+  character select shows there the next time it opens (the window and its note say so). Not checked against that
+  build (not on this machine): its next log should have `records: the character select's lists (its start's fill
+  exe+0x...)` - or `... not understood - a change shows on it the next time it opens` - and `the Mercenaries'
+  unlocks yes`. (Its last line, `the game ends: ExitProcess(65530)`, 18 s after leaving a chapter, with no crash:
+  how that game was closed; nothing in the log points at the mod.)
+- **The play time** (`docs/records.md` "The play time"): PROFILES' first view shows "Total Time Played" from the
+  screen's own copy of cSystemInfo +0x990 (whole seconds; the game's add holds it at 9999:59:59 and keeps the minutes
+  in title counter 3, the play-time titles'). Built: the profile window beside that view - h:mm:ss typed, Set; the
+  profile, the minutes and the screen's copy written as the add leaves them; saved.
+- **The extras** (`docs/records.md` "The extras"): the EXTRAS page lists each extra mode (Agent Hunt, the Mercenaries,
+  No Mercy, Survivors, Onslaught, Predator, Siege) and draws 5-8 of its numbers straight from the profile. Built: the
+  extras window - a tab a mode the page lists, following the page; every number the page shows, each held at the
+  game's own most (its add's: 9,999,999, a time 35,999,999; a high score the match's cap); saved. The DLC modes'
+  labels come from the game's update file (`nativePC/update/mes_update_eng.gmd`, messages past 0xAFF).
+- No new game call: field writes and the records windows' approved save.
+Checks: discover 603 (32 new: the layouts, the game's own play-time and mode adds run after the mod's changes, the
+character select's start laid out with other padding, the window without it), panel 169 (22 new), boot 18, memlog 32,
+crash 26; 145 signatures, 0 bad. Installed 12:26 (the game closed). Unseen in play.
+
 ### 2026-11-15 night - the Mercenaries' records filled with S ranks (the save, offline)
 
 The user (22:2x): "fill out S rank completions for the rest of the level and character combinations for both
@@ -1110,6 +1144,18 @@ What to look for in the first play (RE6CabbyCodes.log beside the game):
   (the save after each change). The log's `records: the Mercenaries' unlocks: ...` at the start, `records: the stage
   select ...: step 10, mode 0x1E`, `records: screen: the Mercenaries' stage or character select`, `records: the
   Mercenaries' unlocks: n stage(s) opened ...`, `the profile saved`.
+
+- The profile window (2026-11-16; Records > PROFILES, its first view): "Total Time Played" with the time the
+  Records screen shows. Type a time, Set: the screen's number changes at once. Raise it past 5 hours with Newbie not
+  held, then open Dog Tags > TITLE: Newbie awarded (the game's own check). Quit to Windows and start again: still so.
+  The log's `records: screen: the Records profile (the play time)`, `records: Total Time Played ... -> ...`, `the
+  profile saved`.
+- The extras window (2026-11-16; Records > EXTRAS): a tab for each mode the page lists, on the one the page shows (and
+  following it as the page moves). Set a number: the page shows it at once; a time typed h:mm:ss; a High Score past
+  the cap held there. Quit and start again: still so. The log's `records: the EXTRAS page (page 4, ...)`, `records:
+  EXTRAS mode n, message m (...): a -> b`.
+- The Mercenaries window on the May 2013 build (the user who reported it): `the Mercenaries' unlocks yes` in the log
+  and the window at both selects.
 
 ## Next to build
 

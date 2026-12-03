@@ -28,7 +28,13 @@ ARC, zlib-compressed):
                                    select's characters and 29-32 No Mercy's four (its table's order, BH6.exe
                                    0x1767208), 1149-1152 a costume's own number (Default, Costume 1-3),
                                    1154-1183 each costume by its bit (the character table's order, BH6.exe
-                                   0x1797398: 4 a character, then Carla, the Agent);
+                                   0x1797398: 4 a character, then Carla, the Agent); the profile and extras
+                                   windows: 2224-2304 the Records pages' labels (PROFILES' "Total Time Played"
+                                   2235; EXTRAS' modes 2276-2282 and their numbers 2285-2300 - the message each
+                                   page's draw pushes, read in the game);
+  nativePC/update/mes_update_<lang>.gmd (a GMD file of its own, the game's update): the messages from 0xB00 - the
+                                   game's message draw (BH6.exe 0x975BD0) takes a number past 0xAFF from it, less
+                                   0xB00: the DLC modes' EXTRAS labels 3291-3297 ("Wins (TEAM MATCH)" ...);
 Steam's: the game's achievement schema Steam keeps in appcache/stats/UserGameStatsSchema_221040.bin (binary
 KeyValues): each achievement's API name (ACH01..ACH70, the game's SetAchievement names) and its English name
 and description - what the emblem window says an emblem is for. The game's 50 names must equal Steam's first
@@ -65,6 +71,9 @@ MERC_STAGES = range(807, 817)  # the Mercenaries' stage names, by the stage's nu
 MERC_CHARACTERS = list(range(1139, 1148)) + list(range(29, 33))  # the character select's characters (No Mercy's four)
 MERC_COSTUMES = range(1149, 1153)  # Default, Costume 1-3 (a costume's own number)
 MERC_COSTUME_NAMES = range(1154, 1184)  # each costume by its bit ("Leon", "Leon - Costume 1" ... "Carla", "Agent")
+RECORD_LABELS = range(2224, 2305)  # the Records pages' labels (PROFILES' views, EXTRAS' modes and numbers)
+UPDATE_FIRST = 0xB00  # a message from here is the update file's (less this)
+UPDATE_LABELS = range(0xCDB, 0xCE3)  # the DLC modes' EXTRAS labels (Survivors, Onslaught, Predator, Siege)
 
 
 def arc_files(path):
@@ -155,6 +164,9 @@ def main():
     filem = files.get(f'soft\\message\\mes_file_{a.lang}')
     if sysm is None or filem is None:
         raise SystemExit(f'mes_system / mes_file not in {arc}')
+    update_path = os.path.join(a.game, 'nativePC', 'update', f'mes_update_{a.lang}.gmd')
+    with open(update_path, 'rb') as f:
+        updm = gmd_messages(f.read())
 
     def need(m, i, what):
         s = clean(m.get(i, ''))
@@ -276,6 +288,32 @@ def main():
         w(f'    {c_string(need(sysm, i, "costume name"))},')
     w('};')
     w('')
+    labels = []
+    for i in RECORD_LABELS:
+        t = clean(sysm.get(i, ''))
+        if t:
+            labels.append((i, t))
+    for i in UPDATE_LABELS:
+        labels.append((i, need(updm, i - UPDATE_FIRST, 'update label')))
+    w('// The Records pages\' labels the profile and extras windows show, by the message number the page\'s draw gives the')
+    w(f'// game\'s message draw: mes_system\'s {RECORD_LABELS.start}-{RECORD_LABELS.stop - 1} (PROFILES\' "Total Time Played", EXTRAS\' modes')
+    w(f'// and their numbers); from 0x{UPDATE_FIRST:X} the update file\'s (nativePC\\update\\mes_update, the number less 0x{UPDATE_FIRST:X}): the')
+    w('// DLC modes\' numbers.')
+    w('struct Label {')
+    w('  int msg;')
+    w('  const char* text;')
+    w('};')
+    w(f'inline constexpr int kRecordLabels = {len(labels)};')
+    w('inline constexpr Label kRecordLabel[kRecordLabels] = {')
+    for i, t in labels:
+        w(f'    {{{i}, {c_string(t)}}},')
+    w('};')
+    w('inline const char* record_label(int msg) {')
+    w('  for (const Label& l : kRecordLabel)')
+    w('    if (l.msg == msg) return l.text;')
+    w('  return nullptr;')
+    w('}')
+    w('')
     w('// The medal page\'s categories (0: the campaigns, 1: Agent Hunt, 2/3: the Mercenaries and No Mercy,')
     w('// 4/5: Survivors, 6: Onslaught, 7: Predator, 8: Siege).')
     w('inline constexpr const char* kMedalCategory[9] = {' +
@@ -291,7 +329,7 @@ def main():
     weapons = sum(1 for i in range(WEAPON_MSGS) if clean(filem.get(WEAPON_FIRST + i, '')))
     enemies = sum(1 for i in range(ENEMY_MSGS) if clean(filem.get(ENEMY_FIRST + i, '')))
     print(f'{a.out}: {len(achievements)} achievements, {skills} skill names, {titles} title names, {medals} medal texts, '
-          f'{weapons} weapon rows, {enemies} enemy rows')
+          f'{weapons} weapon rows, {enemies} enemy rows, {len(labels)} Records labels')
 
 
 if __name__ == '__main__':

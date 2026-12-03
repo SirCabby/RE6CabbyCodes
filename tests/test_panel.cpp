@@ -50,6 +50,11 @@
 // - beside the Mercenaries' stage select and character select: the Mercenaries window (No Mercy's) - a stage's tick
 //   opens it or closes it again, a costume's unlocks it or locks it again, the ones always there fixed; a
 //   character's All, Open every stage and Unlock every costume ask for just the ones they change; F7 hides it.
+// - beside the Records screen's PROFILES profile view: the profile window - Total Time Played as the profile holds
+//   it, a time typed as a player types it and Set (one past the most asked at the most, one that is no time not
+//   asked), Undo; F7 hides it. Beside its EXTRAS page: the extras window - a tab a mode the page lists, on the one it
+//   shows (and following it); a count and a time typed, each row's Apply, Apply all, a count held at its most as it
+//   is typed; F7 hides it.
 #include "../src/overlay.cpp"
 
 #include <algorithm>
@@ -135,8 +140,12 @@ std::vector<WeaponSet> g_weapon_rows;
 std::vector<CarrySet> g_carried;
 std::vector<uint8_t> g_enemies;
 std::vector<MercSet> g_merc;
+std::vector<uint32_t> g_play_times;
+std::vector<ExtraSet> g_extras;
 View view() { return g_view; }
 void set_merc(const MercSet* s, int n) { g_merc.insert(g_merc.end(), s, s + n); }
+void set_play_time(uint32_t seconds) { g_play_times.push_back(seconds); }
+void set_extras(const ExtraSet* s, int n) { g_extras.insert(g_extras.end(), s, s + n); }
 Screen screen() { return g_view.screen; }
 void set_weapon_rows(const WeaponSet* s, int n) { g_weapon_rows.insert(g_weapon_rows.end(), s, s + n); }
 void set_carried(const CarrySet* s, int n) { g_carried.insert(g_carried.end(), s, s + n); }
@@ -1336,6 +1345,149 @@ void check_merc() {
   check(!find("Open every stage 4###openall") && !find("God mode"), "the select screen closed: nothing drawn");
 }
 
+// Keys typed into the field that has the focus, as a player types them.
+void type(const char* keys) {
+  for (const char* k = keys; *k; ++k) ImGui::GetIO().AddInputCharacter(static_cast<unsigned>(*k));
+  frames(2);
+}
+
+// The profile window beside the Records screen's PROFILES profile view (Total Time Played), and the extras window
+// beside its EXTRAS page (each extra mode's numbers, as the game's page lists the modes).
+void check_profile_extras() {
+  records::View& v = records::g_view;
+  v = records::View{};
+  v.known = true;
+  v.achievements = v.can_save = true;
+  v.play_time = 45296;  // 12:34:56
+  v.play_time_most = 35999999;
+  v.play_time_msg = 0x8BB;
+  records::g_play_times.clear();
+  records_screen(records::Screen::kProfile);
+  frames(2);
+  picture("records_profile");
+  check(find("##playtime") && find("Set##playtime") && !find("God mode") &&
+            !std::strcmp(overlay::g_play_time.text, "12:34:56") &&
+            !std::strcmp(records_text::record_label(v.play_time_msg), "Total Time Played"),
+        "the PROFILES profile view: the profile window - Total Time Played (the game's label) as the profile holds it "
+        "(12:34:56), never the cheat panel");
+  click("Set##playtime");
+  check(records::g_play_times.empty(), "Set with nothing typed: nothing asked");
+  click("##playtime");
+  type("100:00:00");
+  check(overlay::g_play_time.typing && !std::strcmp(overlay::g_play_time.text, "100:00:00"),
+        "a time typed into its field (100:00:00, from 12:34:56), as a player types it - no ImGui assert");
+  click("Set##playtime");
+  check(records::g_play_times.size() == 1 && records::g_play_times[0] == 360000, "Set: 360,000 s asked for");
+  v.play_time = 360000;  // the tick applied it
+  frames(2);
+  check(!overlay::g_play_time.typing && !std::strcmp(overlay::g_play_time.text, "100:00:00"),
+        "... applied: the field shows the time the profile holds now, nothing waiting");
+  records::g_play_times.clear();
+  click("##playtime");
+  type("99999:00:00");
+  click("Set##playtime");
+  check(records::g_play_times.size() == 1 && records::g_play_times[0] == 35999999,
+        "a time past the most (99999:00:00): the most asked for (9999:59:59, 35,999,999 s)");
+  overlay::forget_records_edits();
+  frames(1);
+  records::g_play_times.clear();
+  click("##playtime");
+  type("1:75");
+  click("Set##playtime");
+  check(records::g_play_times.empty() && overlay::g_play_time.typing && !std::strcmp(overlay::g_play_time.text, "1:75"),
+        "a time that is none (1:75): Set asks nothing");
+  click("Undo##playtime");
+  frames(1);
+  check(!overlay::g_play_time.typing && !std::strcmp(overlay::g_play_time.text, "100:00:00"),
+        "Undo: let go, the field follows the profile again");
+  press_toggle();
+  frames(1);
+  check(!find("##playtime") && overlay::g_records_hidden, "F7: the window hidden");
+  press_toggle();
+  frames(1);
+  check(find("##playtime") && records::g_play_times.empty(), "F7 again: back, nothing asked");
+
+  // The EXTRAS page listing every mode, the Mercenaries shown: each mode's numbers (its labels the game's).
+  const uint16_t name[7] = {0x8E4, 0x8E5, 0x8EA, 0x8E6, 0x8E7, 0x8E8, 0x8E9};
+  records_screen(records::Screen::kExtras);
+  v.screen = records::Screen::kExtras;
+  v.extras_n = 7;
+  for (int m = 0; m < 7; ++m) {
+    records::ExtraMode& em = v.extras[m];
+    em = records::ExtraMode{};
+    em.mode = static_cast<uint8_t>(m);
+    em.msg = name[m];
+    em.n = 5;
+    const uint16_t msgs[5] = {0x8ED, 0x8EE, static_cast<uint16_t>(m == 1 || m == 2 ? 0x8F2 : 0x8EF), 0x8F1, 0x8F3};
+    for (int k = 0; k < 5; ++k) {
+      records::ExtraRow& r = em.row[k];
+      r.field = static_cast<uint8_t>(k);
+      r.msg = msgs[k];
+      r.time = k == 1;
+      r.value = r.time ? 3723u : 10u * m + k;
+      r.most = r.time ? 35999999u : m == 2 && k == 2 ? 99999999u : 9999999u;
+    }
+  }
+  v.extras_shown = 1;
+  records::g_extras.clear();
+  frames(2);
+  picture("records_extras");
+  check(any_containing("The Mercenaries###mode1") && any_containing("Agent Hunt###mode0") &&
+            any_containing("The Mercenaries No Mercy###mode2") && any_containing("Siege###mode6") &&
+            overlay::g_extra_tab == 1 && !find("God mode"),
+        "the EXTRAS page: the extras window - a tab a mode the page lists (the game's names), on the one it shows (the "
+        "Mercenaries), its numbers with the game's labels; never the cheat panel");
+  check(find("##n", 3) && !find("##n", 4) && find("##t", 0) && !find("##t", 1) &&
+            !std::strcmp(overlay::g_extra_edit[1][1].text, "1:02:03"),
+        "four counts and a time (1:02:03) for the mode shown");
+  click("##n", 0);
+  type("7");
+  check(overlay::g_extra_edit[1][0].typing && overlay::g_extra_edit[1][0].v == 7 && find("Apply") && find("Undo"),
+        "Times Played typed (7, from 10), as a player types it - its Apply and Undo");
+  click("Apply");
+  check(records::g_extras.size() == 1 && records::g_extras[0].mode == 1 && records::g_extras[0].row == 0 &&
+            records::g_extras[0].value == 7,
+        "Apply: the Mercenaries' Times Played asked for (7)");
+  v.extras[1].row[0].value = 7;  // the tick applied it
+  frames(2);
+  check(!overlay::g_extra_edit[1][0].typing, "... applied: the field follows the profile, nothing waiting");
+  records::g_extras.clear();
+  click("##n", 1);
+  type("123456789");
+  check(overlay::g_extra_edit[1][2].v == 9999999, "the High Score typed past its most (123,456,789): held at 9,999,999");
+  click("##t", 0);
+  type("2:00:00");
+  frames(1);
+  click("Apply all 2###apply");
+  check(records::g_extras.size() == 2 && records::g_extras[0].row == 1 && records::g_extras[0].value == 7200 &&
+            records::g_extras[1].row == 2 && records::g_extras[1].value == 9999999,
+        "Apply all: the time (2:00:00, 7200 s) and the High Score (9,999,999) asked for");
+  overlay::forget_records_edits();
+  v.extras_shown = 6;  // the page's cursor moved to Siege
+  frames(2);
+  check(overlay::g_extra_tab == 6 && find("##n", 0), "the page shows Siege: the window follows");
+  records::g_extras.clear();
+  click("The Mercenaries No Mercy###mode2");
+  frames(1);
+  click("##n", 1);
+  type("50000000");
+  click("Apply");
+  check(overlay::g_extra_tab == 2 && records::g_extras.size() == 1 && records::g_extras[0].mode == 2 &&
+            records::g_extras[0].row == 2 && records::g_extras[0].value == 50000000,
+        "No Mercy's tab, clicked: its High Score (most 99,999,999) asked for at 50,000,000");
+  overlay::forget_records_edits();
+  records::g_extras.clear();
+  press_toggle();
+  frames(1);
+  check(!find("##n", 0) && overlay::g_records_hidden, "F7: the window hidden");
+  press_toggle();
+  frames(1);
+  check(find("##n", 0) && records::g_extras.empty(), "F7 again: back, nothing asked");
+  records_screen(records::Screen::kNone);
+  frames(2);
+  check(!find("##n", 0) && !find("##playtime") && !find("God mode"), "the Records screen closed: nothing drawn");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1366,6 +1518,7 @@ int main(int argc, char** argv) {
   check_weapons();
   check_enemies();
   check_merc();
+  check_profile_extras();
   ImGui::DestroyContext();
   std::printf("%s (%d failed)\n", g_fail ? "FAILED" : "all passed", g_fail);
   return g_fail ? 1 : 0;

@@ -110,6 +110,16 @@ save.
   achievement, and what completing a campaign unlocks (Ada's campaign once Leon's, Chris' and Jake's are complete;
   "Normal Is Good" and the like once every chapter is completed on that difficulty or a harder one). Taking a
   completion back leaves those as they are.
+- **Play time** - on Records > PROFILES, the first view (your profile): **Total Time Played**. Type a time
+  (hours:minutes:seconds, as the screen shows it) and **Set**; the screen shows it at once. It goes up to 9999:59:59,
+  the most the game counts. The play-time titles (Newbie at 5 hours, Been Around the Block at 15, Expert at 50,
+  Hardcore Player at 100) count the same time: the Dog Tag screen awards one you have reached the next time you open
+  it, as playing would. A title you hold stays held if you lower the time.
+- **Extras** - on Records > EXTRAS: a tab for each extra mode the page lists (Agent Hunt, The Mercenaries, No Mercy,
+  Survivors, Onslaught, Predator, Siege), following the one the page shows. Every number the page shows for it
+  (Times Played, Total Time Played, High Score, kills, wins and so on) can be typed and set with **Apply** (or **Apply
+  all**); the page shows it at once. Each goes up to the most the game itself counts (9,999,999; a time 9999:59:59; a
+  High Score a match's most: 9,999,999 in The Mercenaries, 99,999,999 in No Mercy).
 - **Medals** - on Records > MEDALS: every medal's count (0 to 99), under a tab for each category the game shows: type
   a count and **Apply**, or one count for every medal listed (**Type in**, then **Apply all**).
 - **Weapons** - on Records > WEAPONS, two things in one grid:
@@ -158,7 +168,9 @@ Mercenaries and The Mercenaries No Mercy, opening by itself.
   set for both modes. Tick one (or a character's **All**, or **Unlock every costume**) and the character select offers
   it, with the Collection file the game gives with that costume; untick it to lock it again. Leon's, Chris' and Jake's
   Default and the Agent are always there, and so are Coach, Nick, Ellis and Rochelle in No Mercy. In the game,
-  Costumes 2 and 3 came only from online event rewards: this is the way to them now.
+  Costumes 2 and 3 came only from online event rewards: this is the way to them now. If the window says a costume
+  shows "the next time it opens", go back to the stage select and pick the stage again to see it on the character
+  select (some versions of the game).
 - Your profile is saved right away, by the game's own save.
 
 **F7** hides or shows the panel at the pause; it is back by itself the next time you pause. In play, F7 opens the

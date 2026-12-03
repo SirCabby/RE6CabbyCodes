@@ -52,6 +52,9 @@ Status status();
 
 bool match_found();
 bool kills_found();
+// The most a match's score holds (read out of the game's code): the Mercenaries' or No Mercy's; 0 when the match was
+// not understood. The records' EXTRAS window holds a mode's high score to it (the best of its matches' scores).
+int score_cap(bool no_mercy);
 
 // Kill enemies as they appear's hits are lethal: an enemy's take-damage (cheats.cpp's hook of slot 128, on the main
 // thread in the game's frame) hands its hit and the amount the enemy's own damage code worked out here; for a hit of
